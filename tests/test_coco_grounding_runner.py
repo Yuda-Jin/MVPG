@@ -1,11 +1,43 @@
 """Frozen sample boundaries, lossless joins and bounded judge recovery."""
 import copy
 import json
+import os
 from pathlib import Path
 
 import pytest
 
 from run import run_coco_grounding_calibration as pipeline
+
+
+def test_scoring_interpreter_does_not_resolve_venv_symlink(tmp_path, monkeypatch):
+    executable = tmp_path / "venv" / "bin" / "python"
+    def forbidden_resolve(self, *args, **kwargs):
+        raise AssertionError("An interpreter path must preserve its venv symlink")
+    monkeypatch.setattr(Path, "resolve", forbidden_resolve)
+    assert pipeline.normalize_option("score_python", str(executable)) == os.path.abspath(executable)
+
+
+def test_scoring_child_isolated_from_parent_python_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONHOME", "another-python-installation")
+    monkeypatch.setenv("PYTHONPATH", "another-site-packages")
+    runner = object.__new__(pipeline.CocoRunner)
+    runner.state, runner.active = {"stages": {}}, {}
+    runner.logs = tmp_path
+    runner.save = lambda: None
+    captured = {}
+    class Child:
+        pid = 123
+    def spawn(args, **kwargs):
+        captured.update(args=args, **kwargs)
+        return Child()
+    monkeypatch.setattr(pipeline.subprocess, "Popen", spawn)
+    executable = str(tmp_path / "venv" / "bin" / "python")
+    _, log = runner.command("score", ["score.py"], python=executable)
+    log.close()
+    assert captured["args"][0] == executable
+    assert "PYTHONHOME" not in captured["env"]
+    assert captured["env"]["PYTHONPATH"] == str(pipeline.REPO)
+    assert captured["env"]["PATH"].split(os.pathsep)[0] == str(Path(executable).parent)
 
 
 def write_rows(path, rows):

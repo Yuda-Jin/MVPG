@@ -78,6 +78,10 @@ PATH_FIELDS = {"model_name", "disco_root", "seed_model", "refiner_model", "dino_
 
 
 def normalize_option(key, value):
+    # Resolving a venv's python symlink launches the base interpreter and loses
+    # the environment. Keep the executable's absolute lexical path instead.
+    if key == "score_python":
+        return os.path.abspath(os.path.expanduser(value))
     return str(Path(value).expanduser().resolve()) if key in PATH_FIELDS else value
 
 
@@ -206,7 +210,9 @@ class CocoRunner(Runner):
         log_path = self.logs / (name + ".log")
         log = log_path.open("a", encoding="utf-8")
         env = os.environ.copy()
-        env.update(PYTHONPATH=str(REPO) + os.pathsep + env.get("PYTHONPATH", ""),
+        env.pop("PYTHONHOME", None)
+        env.update(PYTHONPATH=str(REPO),
+                   PATH=str(Path(python).parent) + os.pathsep + env.get("PATH", ""),
                    OMP_NUM_THREADS="8", TOKENIZERS_PARALLELISM="false",
                    HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONUNBUFFERED="1")
         try:
