@@ -1,0 +1,146 @@
+"""Launch current-policy LLaVA training with frozen FaithScore feedback."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", required=True)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--model-name", required=True)
+    parser.add_argument("--verifier-model", required=True)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--verifier-device", default="cuda")
+    parser.add_argument("--precision", choices=("bf16", "fp16", "fp32"), default="bf16")
+    parser.add_argument("--image-root", default=".")
+    parser.add_argument("--max-updates", type=int, default=5000)
+    parser.add_argument("--max-attempts", type=int, default=100000)
+    parser.add_argument("--expected-images", type=int, default=5000)
+    parser.add_argument("--checkpoint-every", type=int, default=500)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--max-new-tokens", type=int, default=256)
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--top-p", type=float, default=0.9)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--alpha", type=float, default=1.)
+    parser.add_argument("--beta", type=float, default=1.)
+    parser.add_argument("--max-update-norm", type=float, default=1e-3)
+    parser.add_argument("--lora-rank", type=int, default=16)
+    parser.add_argument("--lora-alpha", type=int, default=32)
+    parser.add_argument("--resume", help="auto, or an immutable online checkpoint directory")
+    parser.add_argument("--tensorboard", action="store_true")
+    parser.add_argument("--audit-loss-change", action="store_true")
+    parser.add_argument("--log-every", type=int, default=1)
+    parser.add_argument("--env-file", default=".env")
+    parser.add_argument("--decomposer-model")
+    parser.add_argument("--api-timeout", type=float, default=120.)
+    parser.add_argument("--api-max-retries", type=int, default=3)
+    parser.add_argument("--decomposition-max-tokens", type=int, default=4096)
+    parser.add_argument("--verifier-max-new-tokens", type=int, default=64)
+    parser.add_argument("--positive-weight", type=float, default=1.)
+    parser.add_argument("--negative-weight", type=float, default=1.)
+    return parser
+
+
+def _gradient_inputs(module, args, kwargs):
+    """Checkpointed frozen decoder inputs need an autograd leaf after MM concat."""
+    import torch
+    embeds = kwargs.get("inputs_embeds")
+    if module.training and torch.is_grad_enabled() and embeds is not None and not embeds.requires_grad:
+        kwargs = dict(kwargs, inputs_embeds=embeds.detach().requires_grad_(True))
+    return args, kwargs
+
+
+def make_backend(args):
+    from mvpg_run.claim_feedback.backends import LlavaBackend
+    import inspect
+    import functools
+    import torch.utils.checkpoint as checkpoint_module
+
+    class OnlineLlavaBackend(LlavaBackend):
+        def generate(self, record, **kwargs):
+            self.model.eval()
+            self.model.config.use_cache = True
+            self.model.config.cache_shape = (2048,)
+            try:
+                return super().generate(record, **kwargs)
+            finally:
+                self.model.config.use_cache = False
+
+        def token_nll(self, record, ids, **kwargs):
+            # LLaVA/Vicuna dropout and our LoRA dropout are zero. Training mode
+            # activates decoder checkpointing without stochastic regularization.
+            self.model.train()
+            self.model.config.use_cache = False
+            return super().token_nll(record, ids, **kwargs)
+
+    backend = OnlineLlavaBackend(args.model_name, device=args.device, precision=args.precision,
+                                train=True, lora_rank=args.lora_rank, lora_alpha=args.lora_alpha)
+    enable = backend.base.gradient_checkpointing_enable
+    if "gradient_checkpointing_kwargs" in inspect.signature(enable).parameters:
+        enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    else:
+        # Transformers 4.34 calls torch.utils.checkpoint.checkpoint directly.
+        # Its reentrant default is incompatible with our two autograd.grad
+        # calls. This process-local default also covers that legacy decoder.
+        checkpoint_module.checkpoint = functools.partial(checkpoint_module.checkpoint, use_reentrant=False)
+        enable()
+    if callable(getattr(backend.base, "enable_input_require_grads", None)):
+        backend.base.enable_input_require_grads()
+    backend.base.get_model().register_forward_pre_hook(_gradient_inputs, with_kwargs=True)
+    return backend
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    import fcntl
+    lock_path = Path(args.output_dir).resolve().parent / (Path(args.output_dir).name + ".training.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    training_lock = lock_path.open("a")
+    fcntl.flock(training_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    from mvpg_run.claim_feedback.data import read_jsonl
+    from mvpg_run.claim_feedback.online_training import train_online
+    from mvpg_run.claim_feedback.training import seed_everything
+    from mvpg_run.claim_feedback.faithscore_runtime import make_feedback
+    raw = list(read_jsonl(args.input, validate=False))
+    if len(raw) != args.expected_images or len({r["image"] for r in raw}) != len(raw):
+        raise ValueError("Expected the configured number of unique training images")
+    # Training references, old generated answers and labels are not exposed to
+    # actor generation. The data preparation stage supplies benchmark exclusions.
+    records = [{"id": str(r["id"]), "image": r["image"], "question": r["question"],
+                "response": "", "claims": [], "metadata": r.get("metadata", {})} for r in raw]
+    seed_everything(args.seed)
+    feedback = make_feedback(args)
+    backend = make_backend(args)
+    configuration = {"model_name": str(Path(args.model_name).resolve()),
+        "precision": args.precision, "verifier_model": str(Path(args.verifier_model).resolve()),
+        "input": str(Path(args.input).resolve()),
+        "input_sha256": hashlib.sha256(Path(args.input).read_bytes()).hexdigest(),
+        "gradient_checkpointing": True, "lora_rank": args.lora_rank, "lora_alpha": args.lora_alpha}
+    source_files = [Path(__file__), *[REPO / "mvpg_run/claim_feedback" / name for name in (
+        "online_training.py", "faithscore_runtime.py", "faithscore_feedback.py",
+        "faithscore_verifier.py", "optimization.py", "backends.py", "data.py")],
+        REPO / "mvpg_run/llava_inference.py"]
+    configuration["source_sha256"] = {
+        str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files}
+    result = train_online(backend, records, feedback, args.output_dir,
+        max_updates=args.max_updates, max_attempts=args.max_attempts,
+        checkpoint_every=args.checkpoint_every, seed=args.seed,
+        lr=args.lr, alpha=args.alpha, beta=args.beta, max_update_norm=args.max_update_norm,
+        max_new_tokens=args.max_new_tokens, temperature=args.temperature, top_p=args.top_p,
+        image_root=args.image_root, resume=args.resume, config=configuration,
+        tensorboard=args.tensorboard, audit_loss_change=args.audit_loss_change, log_every=args.log_every)
+    print(json.dumps(result, ensure_ascii=False), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
