@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -61,14 +61,71 @@ def require(value, message):
         raise ValueError(message)
 
 
+def online_checkpoint_state(checkpoint, weights):
+    """Verify one published online snapshot without consulting live run counts.
+
+    Its adapter, configuration, journal and RNG were sealed together by the
+    online trainer. A later parent manifest must not relabel an older snapshot.
+    This is an integrity check, not a claim that the training labels are true.
+    """
+    state = read(checkpoint / "online_state.json")
+    require(isinstance(state, dict) and state.get("schema") == "current_policy_faithscore_claim_sgd_v1",
+            "Unsupported online checkpoint schema")
+    require(".pending-" not in checkpoint.name, "Online checkpoint is an unpublished pending snapshot")
+    files = state.get("files")
+    required = {weights.name, "adapter_config.json", "history.jsonl", "rng_state.pt"}
+    require(isinstance(files, dict) and required <= files.keys(),
+            "Online checkpoint lacks sealed adapter, config, history or RNG files")
+    for name, expected in files.items():
+        require(isinstance(name, str) and name and "\\" not in name
+                and not PurePosixPath(name).is_absolute() and not PureWindowsPath(name).drive
+                and ".." not in PurePosixPath(name).parts,
+                "Online checkpoint contains an unsafe sealed file path")
+        item = (checkpoint / name).resolve()
+        require(checkpoint in item.parents and item.is_file(),
+                f"Online checkpoint sealed file is missing or unsafe: {name}")
+        require(isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected)
+                and sha(item) == expected,
+                f"Online checkpoint sealed file hash differs: {name}")
+    counts = state.get("counts")
+    require(isinstance(counts, dict) and set(counts) == {"attempted", "updated", "skipped"}
+            and all(type(value) is int and value >= 0 for value in counts.values()),
+            "Invalid online checkpoint counts")
+    require(counts["attempted"] == counts["updated"] + counts["skipped"],
+            "Online checkpoint update/skip counts disagree")
+    history = [json.loads(line) for line in (checkpoint / "history.jsonl").read_text(encoding="utf-8").splitlines()]
+    require(len(history) == counts["attempted"], "Online checkpoint history length disagrees with counts")
+    updates = 0
+    for index, row in enumerate(history):
+        require(isinstance(row, dict) and type(row.get("attempt")) is int
+                and row["attempt"] == index + 1 and isinstance(row.get("skipped"), bool),
+                "Online checkpoint history has invalid attempt/skip fields")
+        updates += not row["skipped"]
+        require(type(row.get("global_step")) is int and row["global_step"] == updates,
+                "Online checkpoint history successful-update count differs")
+    require(updates == counts["updated"], "Online checkpoint successful-update total differs")
+    signature = state.get("signature")
+    require(isinstance(signature, dict) and isinstance(signature.get("model_name"), str)
+            and signature["model_name"].strip(), "Online checkpoint lacks the recorded base-model identity")
+    return state
+
+
 def checkpoint_info(path, model_base=None):
     checkpoint = Path(path).expanduser().resolve()
     require(checkpoint.is_dir(), f"Checkpoint directory does not exist: {checkpoint}")
     weights = next((checkpoint / n for n in ("adapter_model.safetensors", "adapter_model.bin")
                     if (checkpoint / n).is_file()), None)
     require(weights and (checkpoint / "adapter_config.json").is_file(), "Checkpoint needs adapter weights and adapter_config.json")
+    online_path = checkpoint / "online_state.json"
     state_path = checkpoint / "trainer_state.json"
-    if state_path.is_file():
+    if online_path.is_file():
+        require(not state_path.exists(), "Checkpoint mixes online and fixed-pool state files")
+        state_path = online_path
+        state = online_checkpoint_state(checkpoint, weights)
+        inferred = state["signature"]["model_name"]
+        require(model_base is None or Path(model_base).expanduser().resolve() == Path(inferred).expanduser().resolve(),
+                "Explicit base model differs from the sealed online checkpoint identity")
+    elif state_path.is_file():
         state = read(state_path)
         inferred = (state.get("signature") or {}).get("model_name")
     elif (checkpoint.parent / "manifest.json").is_file():

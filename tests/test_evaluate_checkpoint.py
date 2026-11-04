@@ -201,6 +201,102 @@ def test_legacy_intermediate_does_not_inherit_parent_final_count(tmp_path):
         ec.checkpoint_info(checkpoint)
 
 
+def online_snapshot(tmp_path, step=2, name=None):
+    checkpoint = tmp_path / "online_train" / (name or f"checkpoint-{step:06d}")
+    checkpoint.mkdir(parents=True)
+    (checkpoint / "adapter_model.bin").write_bytes(b"online-adapter")
+    dump(checkpoint / "adapter_config.json", {"r": 16, "lora_alpha": 32})
+    jsonl(checkpoint / "history.jsonl", [
+        {"attempt": i + 1, "global_step": i + 1, "skipped": False} for i in range(step)])
+    (checkpoint / "rng_state.pt").write_bytes(b"rng-snapshot")
+    state = {"schema": "current_policy_faithscore_claim_sgd_v1",
+             "counts": {"attempted": step, "updated": step, "skipped": 0},
+             "signature": {"model_name": str(tmp_path / "llava7b")},
+             "files": {p.name: ec.sha(p) for p in checkpoint.iterdir() if p.is_file()}}
+    dump(checkpoint / "online_state.json", state)
+    # A live parent may be much newer than the checkpoint being evaluated.
+    dump(checkpoint.parent / "manifest.json", {"counts": {"updated": 1231}})
+    return checkpoint, state
+
+
+@pytest.mark.parametrize("step", [0, 500, 1000])
+def test_online_snapshot_uses_its_sealed_count_and_base_identity(tmp_path, step):
+    checkpoint, state = online_snapshot(tmp_path, step)
+    info = ec.checkpoint_info(checkpoint)
+    assert info["step"] == step
+    assert info["training_manifest"] == str(checkpoint / "online_state.json")
+    assert info["model_base"] == str((tmp_path / "llava7b").resolve())
+    assert ec.checkpoint_info(checkpoint, str(tmp_path / "llava7b")) == info
+    assert ec.name_for(info).startswith(f"llava7b_step{step}_")
+
+
+@pytest.mark.parametrize("filename", ["adapter_model.bin", "adapter_config.json", "history.jsonl", "rng_state.pt"])
+def test_online_snapshot_rejects_changed_sealed_file(tmp_path, filename):
+    checkpoint, state = online_snapshot(tmp_path)
+    with (checkpoint / filename).open("ab") as stream:
+        stream.write(b"tampered")
+    with pytest.raises(ValueError, match="sealed file hash differs"):
+        ec.checkpoint_info(checkpoint)
+
+
+@pytest.mark.parametrize("filename", ["adapter_model.bin", "adapter_config.json", "history.jsonl", "rng_state.pt"])
+def test_online_snapshot_requires_all_critical_seals(tmp_path, filename):
+    checkpoint, state = online_snapshot(tmp_path)
+    del state["files"][filename]
+    dump(checkpoint / "online_state.json", state)
+    with pytest.raises(ValueError, match="lacks sealed"):
+        ec.checkpoint_info(checkpoint)
+
+
+@pytest.mark.parametrize("name", ["../outside.bin", "/outside.bin", r"C:\outside.bin", r"C:outside.bin", r"..\outside.bin"])
+def test_online_snapshot_rejects_unsafe_sealed_paths(tmp_path, name):
+    checkpoint, state = online_snapshot(tmp_path)
+    state["files"][name] = "a" * 64
+    dump(checkpoint / "online_state.json", state)
+    with pytest.raises(ValueError, match="unsafe sealed file path"):
+        ec.checkpoint_info(checkpoint)
+
+
+@pytest.mark.parametrize("counts", [
+    {"attempted": 2, "updated": True, "skipped": 1},
+    {"attempted": 2, "updated": 1, "skipped": 0},
+    {"attempted": 3, "updated": 3, "skipped": 0},
+    {"attempted": 2, "updated": 1, "skipped": 1},
+])
+def test_online_snapshot_rejects_counts_not_matching_committed_history(tmp_path, counts):
+    checkpoint, state = online_snapshot(tmp_path)
+    state["counts"] = counts
+    dump(checkpoint / "online_state.json", state)
+    with pytest.raises(ValueError, match="counts|total"):
+        ec.checkpoint_info(checkpoint)
+
+
+def test_online_snapshot_rejects_resealed_history_with_wrong_global_steps(tmp_path):
+    checkpoint, state = online_snapshot(tmp_path)
+    jsonl(checkpoint / "history.jsonl", [
+        {"attempt": 1, "global_step": 1, "skipped": False},
+        {"attempt": 2, "global_step": 3, "skipped": False}])
+    state["files"]["history.jsonl"] = ec.sha(checkpoint / "history.jsonl")
+    dump(checkpoint / "online_state.json", state)
+    with pytest.raises(ValueError, match="successful-update count"):
+        ec.checkpoint_info(checkpoint)
+
+
+def test_online_snapshot_rejects_wrong_explicit_base_and_mixed_state(tmp_path):
+    checkpoint, state = online_snapshot(tmp_path)
+    with pytest.raises(ValueError, match="Explicit base model differs"):
+        ec.checkpoint_info(checkpoint, str(tmp_path / "other7b"))
+    dump(checkpoint / "trainer_state.json", {"counts": {"updated": 1000}})
+    with pytest.raises(ValueError, match="mixes online and fixed-pool"):
+        ec.checkpoint_info(checkpoint)
+
+
+def test_online_snapshot_rejects_unpublished_pending_directory(tmp_path):
+    checkpoint, state = online_snapshot(tmp_path, name=".checkpoint-000002.pending-abc")
+    with pytest.raises(ValueError, match="unpublished pending"):
+        ec.checkpoint_info(checkpoint)
+
+
 def test_per_run_lock_rejects_concurrent_writer(tmp_path):
     with ec.run_lock(tmp_path):
         with pytest.raises(ValueError, match="Another evaluation"):
