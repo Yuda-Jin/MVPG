@@ -30,12 +30,19 @@ def build_parser():
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--top-p", type=float, default=0.9)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--optimizer", choices=("sgd", "adamw"), default="sgd",
+                        help="sgd retains the original manual update; adamw uses stateful proposals with actual-step guards")
+    parser.add_argument("--optimizer-beta1", type=float, default=0.9)
+    parser.add_argument("--optimizer-beta2", type=float, default=0.999)
+    parser.add_argument("--optimizer-eps", type=float, default=1e-8)
+    parser.add_argument("--weight-decay", type=float, default=0.0)
     parser.add_argument("--alpha", type=float, default=1.)
     parser.add_argument("--beta", type=float, default=1.)
     parser.add_argument("--max-update-norm", type=float, default=1e-3)
     parser.add_argument("--lora-rank", type=int, default=16)
     parser.add_argument("--lora-alpha", type=int, default=32)
     parser.add_argument("--resume", help="auto, or an immutable online checkpoint directory")
+    parser.add_argument("--init-checkpoint", help="Sealed zero-update snapshot for a new experiment; not a continuation of its counters")
     parser.add_argument("--tensorboard", action="store_true")
     parser.add_argument("--audit-loss-change", action="store_true")
     parser.add_argument("--log-every", type=int, default=1)
@@ -137,7 +144,9 @@ def main(argv=None):
         lr=args.lr, alpha=args.alpha, beta=args.beta, max_update_norm=args.max_update_norm,
         max_new_tokens=args.max_new_tokens, temperature=args.temperature, top_p=args.top_p,
         image_root=args.image_root, resume=args.resume, config=configuration,
-        tensorboard=args.tensorboard, audit_loss_change=args.audit_loss_change, log_every=args.log_every)
+        tensorboard=args.tensorboard, audit_loss_change=args.audit_loss_change, log_every=args.log_every,
+        optimizer_name=args.optimizer, optimizer_betas=(args.optimizer_beta1, args.optimizer_beta2),
+        optimizer_eps=args.optimizer_eps, weight_decay=args.weight_decay, init_checkpoint=args.init_checkpoint)
     print(json.dumps(result, ensure_ascii=False), flush=True)
     return 0
 

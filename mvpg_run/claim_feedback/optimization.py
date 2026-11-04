@@ -1,4 +1,4 @@
-"""Masked objectives and conservative per-response SGD direction modulation.
+"""Masked objectives and bounded response updates with direction modulation.
 
 The signs refer to *parameter updates*: error NLL is increased and supported
 NLL is decreased.  Projection is an adaptation of existing gradient-conflict
@@ -13,6 +13,7 @@ absolute tolerance are reported separately.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Iterable, Mapping
 from numbers import Integral, Real
@@ -178,11 +179,176 @@ def _gradient(loss, params, retain_graph):
     return result
 
 
+def _finite_optimizer_state(value):
+    if isinstance(value, torch.Tensor):
+        return bool(torch.isfinite(value).all().item())
+    if isinstance(value, Mapping):
+        return all(_finite_optimizer_state(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return all(_finite_optimizer_state(item) for item in value)
+    return not isinstance(value, float) or math.isfinite(value)
+
+
+def _adamw_candidate(params, optimizer, direction, g_pos, g_neg, stats, *, lr,
+                     max_update_norm, protected_mode, use_positive, use_negative,
+                     protection_tolerance, correction_tolerance):
+    """Commit a bounded projected-AdamW proposal, or restore its entire state.
+
+    AdamW's moments consume the already modulated gradient. Its actual proposal
+    is then constrained in parameter space, since preconditioning and momentum
+    do not preserve the input gradient's dot products. Accepted moments describe
+    that input gradient, as in projected adaptive optimization; they do not claim
+    to encode the subsequently projected displacement. Rejections roll back both
+    parameters and moments, including the optimizer step counter.
+    """
+    if not isinstance(optimizer, torch.optim.AdamW):
+        raise ValueError("optimizer must be torch.optim.AdamW or None")
+    owned = [p for group in optimizer.param_groups for p in group["params"]]
+    if len(owned) != len(params) or {id(p) for p in owned} != {id(p) for p in params}:
+        raise ValueError("AdamW must own exactly the selected trainable parameters")
+    if any(float(group["lr"]) != lr for group in optimizer.param_groups):
+        raise ValueError("AdamW parameter-group learning rates must match lr")
+    if not _finite_optimizer_state(optimizer.state):
+        raise ValueError("nonfinite AdamW state before the proposed update")
+    stats.update(optimizer="adamw", optimizer_proposal_norm=0.0,
+                 optimizer_proposal_positive_dot=None,
+                 optimizer_proposal_correction_dot=None,
+                 optimizer_proposal_projected=False,
+                 optimizer_correction_fallback=False,
+                 optimizer_rounding_repairs=0,
+                 optimizer_state_advanced=False)
+    old_values = [p.detach().clone() for p in params]
+    old_state = copy.deepcopy(optimizer.state_dict())
+    old_grads = [p.grad for p in params]
+    committed = False
+    gpos_sq = _dot(g_pos, g_pos) if use_positive else 0.0
+    gpos_norm = math.sqrt(max(0.0, gpos_sq))
+    direction_norm = stats["direction_norm"]
+    # The guard uses FP64 reductions, but the vector arithmetic and parameter
+    # addition still round. A tiny inward margin avoids an exact boundary when
+    # the adaptive proposal requires a positive-halfspace projection.
+    epsilon = max(torch.finfo(p.dtype).eps for p in params)
+
+    def skip(reason):
+        stats["reason"] = reason
+        return stats
+
+    def restore_values():
+        with torch.no_grad():
+            for p, old in zip(params, old_values):
+                p.copy_(old)
+
+    def constrain(candidate, margin_factor):
+        candidate_norm = _norm(candidate)
+        if protected_mode and use_positive:
+            dot = _dot(g_pos, candidate)
+            if dot > 0.0:
+                if gpos_sq <= protection_tolerance:
+                    return None
+                margin = margin_factor * epsilon * gpos_norm * candidate_norm
+                candidate = [a - ((dot + margin) / gpos_sq) * g
+                             for a, g in zip(candidate, g_pos)]
+                stats["optimizer_proposal_projected"] = True
+        if protected_mode and use_negative and _dot(g_neg, candidate) <= 0.0:
+            # A stale momentum direction can point against today's correction.
+            # The previously certified current direction supplies a feasible
+            # fallback, preserving the adaptive proposal's magnitude budget.
+            if not candidate_norm:
+                return None
+            candidate = [d * (candidate_norm / direction_norm) for d in direction]
+            stats["optimizer_correction_fallback"] = True
+        return candidate
+
+    try:
+        for p, d in zip(params, direction):
+            p.grad = (-d).to(dtype=p.dtype)
+        optimizer.step()
+        if not _finite_optimizer_state(optimizer.state):
+            raise ValueError("nonfinite AdamW candidate state; update rolled back")
+        proposal = [p.detach().to(dtype=d.dtype) - old.to(dtype=d.dtype)
+                    for p, old, d in zip(params, old_values, direction)]
+        if not _finite(proposal) or not _finite([p.detach() for p in params]):
+            raise ValueError("nonfinite AdamW candidate parameter; update rolled back")
+        # The optimizer state is provisional until a representable, certified
+        # displacement is found. All candidate additions use the original point.
+        restore_values()
+        proposal_norm = _norm(proposal)
+        stats["optimizer_proposal_norm"] = proposal_norm
+        stats["optimizer_proposal_positive_dot"] = _dot(g_pos, proposal) if use_positive else None
+        stats["optimizer_proposal_correction_dot"] = _dot(g_neg, proposal) if use_negative else None
+        if not proposal_norm:
+            return skip("zero_actual_update")
+        candidate = constrain(proposal, 8.0)
+        if candidate is None:
+            return skip("optimizer_no_feasible_proposal")
+        scale = 1.0
+        for attempt in range(25):
+            candidate_norm = _norm(candidate)
+            if not candidate_norm:
+                return skip("zero_actual_update")
+            scale = min(scale, max_update_norm / candidate_norm)
+            values = [old + (delta * scale).to(dtype=p.dtype)
+                      for p, old, delta in zip(params, old_values, candidate)]
+            if not _finite(values):
+                raise ValueError("nonfinite projected AdamW parameter; update rolled back")
+            actual = [new.to(dtype=d.dtype) - old.to(dtype=d.dtype)
+                      for new, old, d in zip(values, old_values, direction)]
+            if not _finite(actual):
+                raise ValueError("nonfinite projected AdamW delta; update rolled back")
+            actual_norm = _norm(actual)
+            if actual_norm > max_update_norm:
+                stats["rounding_backoffs"] += 1
+                # Do not halve an otherwise useful update for a tiny cap
+                # overshoot. A common 1% inward rescale is recertified below.
+                scale *= 0.99 * max_update_norm / actual_norm
+                continue
+            if actual_norm == 0.0:
+                return skip("zero_actual_update")
+            neg_dot = _dot(g_neg, actual) if use_negative else None
+            pos_dot = _dot(g_pos, actual) if use_positive else None
+            negative_ok = not (protected_mode and use_negative) or neg_dot > 0.0
+            positive_ok = not (protected_mode and use_positive) or pos_dot <= 0.0
+            if negative_ok and positive_ok:
+                break
+            stats["optimizer_rounding_repairs"] += 1
+            # Repair the *observed representable* displacement, not just its
+            # unrounded ancestor. Increasing the inward margin is useful for
+            # parameter additions whose rounding straddles the guard boundary.
+            candidate = constrain(actual, 8.0 * (2.0 ** attempt))
+            if candidate is None:
+                return skip("optimizer_no_feasible_proposal")
+            scale = 1.0
+        else:
+            return skip("optimizer_actual_direction_guard")
+        stats["actual_update_norm"] = actual_norm
+        stats["norm_scale"] = actual_norm / proposal_norm
+        stats["actual_correction_dot"] = neg_dot
+        stats["actual_positive_dot"] = pos_dot
+        if use_negative:
+            stats["actual_correction_sign_ok"] = neg_dot > 0.0
+            stats["actual_correction_above_tolerance"] = neg_dot > correction_tolerance
+        if use_positive:
+            stats["positive_guard_satisfied"] = pos_dot <= 0.0
+        with torch.no_grad():
+            for p, value in zip(params, values):
+                p.copy_(value)
+        stats.update(skipped=False, reason="updated", optimizer_state_advanced=True)
+        committed = True
+        return stats
+    finally:
+        if not committed:
+            restore_values()
+            optimizer.load_state_dict(old_state)
+        for p, grad in zip(params, old_grads):
+            p.grad = grad
+
+
 def response_step(model_or_parameters, positive_loss, negative_loss, *,
                   mode="modulated", lr, alpha=1.0, beta=1.0,
                   max_update_norm=1.0, protection_tolerance=1e-12,
-                  correction_tolerance=0.0, beta_backoff=0.5, max_backoffs=20):
-    """Apply one bounded, momentum-free SGD step for one response.
+                  correction_tolerance=0.0, beta_backoff=0.5, max_backoffs=20,
+                  optimizer=None):
+    """Apply one bounded response update, with manual SGD by default.
 
     ``model_or_parameters`` is an nn.Module or an iterable of leaf parameters.
     ``fixed`` is the unmodified weighted-sum control: no projection, coefficient
@@ -195,6 +361,12 @@ def response_step(model_or_parameters, positive_loss, negative_loss, *,
     All candidate values are validated before any parameter is mutated. Numerical
     guards may skip otherwise useful steps; they do not establish a finite-step
     loss or capability guarantee.
+
+    Passing an AdamW instance uses a genuine optimizer proposal followed by
+    actual-delta protection/correction constraints and the same global norm
+    budget. Accepted AdamW moments track the modulated input gradient; rejected
+    proposals restore both parameter and optimizer state. In this path
+    ``norm_scale`` reports final-delta norm / raw AdamW-proposal norm.
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
@@ -305,6 +477,13 @@ def response_step(model_or_parameters, positive_loss, negative_loss, *,
     if protected_mode and use_positive and stats["positive_dot"] > 0.0:
         stats["positive_guard_satisfied"] = False
         return skip("positive_direction_guard")
+
+    if optimizer is not None:
+        return _adamw_candidate(params, optimizer, direction, g_pos, g_neg, stats,
+            lr=lr, max_update_norm=max_update_norm, protected_mode=protected_mode,
+            use_positive=use_positive, use_negative=use_negative,
+            protection_tolerance=protection_tolerance,
+            correction_tolerance=correction_tolerance)
 
     scale = min(lr, max_update_norm / direction_norm)
     values = []

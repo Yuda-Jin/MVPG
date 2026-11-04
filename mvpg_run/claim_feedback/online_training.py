@@ -1,4 +1,4 @@
-"""Current-policy generation, frozen feedback and per-response manual SGD.
+"""Current-policy generation, frozen feedback and per-response updates.
 
 The successful-update counter is separate from attempted images. Checkpoints
 seal an adapter, RNG state and journal prefix together; recovery rolls back to
@@ -27,6 +27,7 @@ from .training import TrainingTargetNotReached, provenance, seed_everything, wri
 
 
 PROTOCOL = "current_policy_faithscore_claim_sgd_v1"
+OPTIMIZER_PROTOCOL = "current_policy_faithscore_claim_optimizer_v2"
 
 
 def _now():
@@ -59,7 +60,7 @@ def _append(stream, value):
     os.fsync(stream.fileno())
 
 
-def _save_checkpoint(backend, root, name, history_path, state):
+def _save_checkpoint(backend, root, name, history_path, state, optimizer=None):
     import torch
     target = root / name
     if target.exists():
@@ -74,7 +75,10 @@ def _save_checkpoint(backend, root, name, history_path, state):
     backend.save(pending)
     shutil.copyfile(history_path, pending / "history.jsonl")
     torch.save(capture_rng_state(), pending / "rng_state.pt")
-    sealed = dict(state, schema=PROTOCOL, saved_utc=_now())
+    if optimizer is not None:
+        torch.save(optimizer.state_dict(), pending / "optimizer_state.pt")
+    sealed = dict(state, schema=OPTIMIZER_PROTOCOL if optimizer is not None else PROTOCOL,
+                  saved_utc=_now())
     sealed["files"] = {str(p.relative_to(pending)): _sha(p)
                        for p in sorted(pending.rglob("*")) if p.is_file()}
     write_json(pending / "online_state.json", sealed)
@@ -86,17 +90,21 @@ def _save_checkpoint(backend, root, name, history_path, state):
     return target
 
 
-def _load_checkpoint(path, *, plan_hash, signature, records, seed):
+def _load_checkpoint(path, *, plan_hash, signature, records, seed, optimizer_settings=None):
     import torch
     path = Path(path).resolve()
     state = json.loads((path / "online_state.json").read_text(encoding="utf-8"))
-    if state.get("schema") != PROTOCOL or state.get("plan_sha256") != plan_hash:
+    protocol = OPTIMIZER_PROTOCOL if optimizer_settings is not None else PROTOCOL
+    if state.get("schema") != protocol or state.get("plan_sha256") != plan_hash:
         raise ValueError("Online resume requires the same input, feedback protocol and training settings")
     if state.get("signature") != signature:
         raise ValueError("Online checkpoint backend signature changed")
     files = state.get("files", {})
     if "history.jsonl" not in files or "rng_state.pt" not in files:
         raise ValueError("Online checkpoint lacks sealed history/RNG")
+    if optimizer_settings is not None:
+        if "optimizer_state.pt" not in files or state.get("optimizer") != optimizer_settings:
+            raise ValueError("Online checkpoint lacks matching sealed optimizer state")
     for name, expected in files.items():
         item = (path / name).resolve()
         if path not in item.parents or not item.is_file() or _sha(item) != expected:
@@ -127,7 +135,95 @@ def _load_checkpoint(path, *, plan_hash, signature, records, seed):
         reasons[row["reason"]] += 1
     if updates != counts["updated"] or dict(reasons) != state.get("reasons", {}):
         raise ValueError("Online checkpoint reason/update totals changed")
-    return state, history, torch.load(path / "rng_state.pt", map_location="cpu", weights_only=True)
+    optimizer_state = (torch.load(path / "optimizer_state.pt", map_location="cpu", weights_only=True)
+                       if optimizer_settings is not None else None)
+    return state, history, torch.load(path / "rng_state.pt", map_location="cpu", weights_only=True), optimizer_state
+
+
+def _initial_checkpoint(path):
+    """Bind a new experiment to an intact zero-update starting snapshot."""
+    checkpoint = Path(path).expanduser().resolve()
+    state_path = checkpoint / "online_state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    if (state.get("schema") not in (PROTOCOL, OPTIMIZER_PROTOCOL)
+            or state.get("counts") != {"attempted": 0, "updated": 0, "skipped": 0}):
+        raise ValueError("Initial checkpoint must be a sealed zero-update online snapshot")
+    files = state.get("files", {})
+    if not isinstance(files, dict) or not {"history.jsonl", "rng_state.pt"} <= files.keys():
+        raise ValueError("Initial checkpoint lacks sealed files")
+    adapter_weights = [name for name in ("adapter_model.bin", "adapter_model.safetensors")
+                       if (checkpoint / name).is_file()]
+    if adapter_weights:
+        required = {"adapter_config.json", *adapter_weights}
+        if not required <= files.keys() or not (checkpoint / "adapter_config.json").is_file():
+            raise ValueError("Initial adapter weights/configuration must all be sealed")
+    else:
+        weight_files = {p.name for p in checkpoint.glob("*.pt")} - {"rng_state.pt", "optimizer_state.pt"}
+        if not weight_files or not weight_files <= files.keys():
+            raise ValueError("Initial checkpoint model weights must be sealed")
+    for name, expected in files.items():
+        if not isinstance(name, str) or "\\" in name or ":" in name:
+            raise ValueError("Initial checkpoint file changed or is unsafe")
+        item = (checkpoint / name).resolve()
+        if checkpoint not in item.parents or not item.is_file() or _sha(item) != expected:
+            raise ValueError("Initial checkpoint file changed or is unsafe")
+    if (checkpoint / "history.jsonl").read_bytes().strip():
+        raise ValueError("Initial checkpoint history must be empty")
+    return {"path": str(checkpoint), "state_sha256": _sha(state_path), "files_sha256": files}
+
+
+def _optimizer_settings(name, lr, betas, eps, weight_decay):
+    if name not in ("sgd", "adamw"):
+        raise ValueError("optimizer_name must be sgd or adamw")
+    if name == "sgd":
+        return None
+    if (not isinstance(betas, (tuple, list)) or len(betas) != 2
+            or any(isinstance(b, bool) or not isinstance(b, (int, float))
+                   or not math.isfinite(b) or not 0 <= b < 1 for b in betas)):
+        raise ValueError("AdamW betas must be two finite values in [0,1)")
+    if isinstance(eps, bool) or not isinstance(eps, (float, int)) or not math.isfinite(eps) or eps <= 0:
+        raise ValueError("AdamW eps must be finite and positive")
+    if (isinstance(weight_decay, bool) or not isinstance(weight_decay, (float, int))
+            or not math.isfinite(weight_decay) or weight_decay < 0):
+        raise ValueError("AdamW weight decay must be finite and nonnegative")
+    return {"name": "adamw", "lr": float(lr), "betas": [float(b) for b in betas],
+            "eps": float(eps), "weight_decay": float(weight_decay),
+            "update_policy": "modulated_gradient_adamw_actual_delta_projection"}
+
+
+def _check_optimizer_state(payload, settings, parameters, updates):
+    """Do not let load_state_dict silently replace the requested hyperparameters."""
+    import torch
+    if not isinstance(payload, dict) or not isinstance(payload.get("state"), dict):
+        raise ValueError("Invalid AdamW state")
+    groups = payload.get("param_groups")
+    if not isinstance(groups, list) or len(groups) != 1:
+        raise ValueError("AdamW checkpoint must have one parameter group")
+    group = groups[0]
+    if any(group.get(key) != settings[key] for key in ("lr", "eps", "weight_decay")) or list(group.get("betas", [])) != settings["betas"]:
+        raise ValueError("AdamW checkpoint hyperparameters differ")
+    ids = group.get("params")
+    if (not isinstance(ids, list) or len(ids) != len(parameters) or len(set(ids)) != len(ids)
+            or any(type(index) is not int for index in ids)):
+        raise ValueError("AdamW checkpoint parameter group differs")
+    states = payload["state"]
+    if updates == 0:
+        if states:
+            raise ValueError("Zero-update AdamW checkpoint must have empty moments")
+        return
+    if set(states) != set(ids):
+        raise ValueError("AdamW checkpoint moment coverage differs")
+    for index, parameter in zip(ids, parameters):
+        item = states[index]
+        if not isinstance(item, dict) or not {"step", "exp_avg", "exp_avg_sq"} <= item.keys():
+            raise ValueError("Incomplete AdamW moments")
+        step = item["step"]
+        if not isinstance(step, torch.Tensor) or step.numel() != 1 or not torch.isfinite(step).all() or float(step) != updates:
+            raise ValueError("AdamW step count differs from successful updates")
+        for key in ("exp_avg", "exp_avg_sq"):
+            tensor = item[key]
+            if not isinstance(tensor, torch.Tensor) or tensor.shape != parameter.shape or not torch.isfinite(tensor).all():
+                raise ValueError("Invalid AdamW moment tensor")
 
 
 def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
@@ -135,7 +231,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                  lr=1e-3, alpha=1.0, beta=1.0, max_update_norm=1e-3,
                  max_new_tokens=256, temperature=0.7, top_p=0.9,
                  image_root=".", resume=None, config=None, tensorboard=False,
-                 audit_loss_change=False, log_every=1):
+                 audit_loss_change=False, log_every=1, optimizer_name="sgd",
+                 optimizer_betas=(0.9, 0.999), optimizer_eps=1e-8,
+                 weight_decay=0.0, init_checkpoint=None):
     """Generate fresh text with the current actor before every attempted update.
 
     ``feedback_fn`` must return the same sampled text/IDs with source-anchored
@@ -156,6 +254,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             raise ValueError(f"Invalid {key}")
     if not 0 < top_p <= 1:
         raise ValueError("top_p must be in (0,1]")
+    optimizer_settings = _optimizer_settings(optimizer_name, lr, optimizer_betas, optimizer_eps, weight_decay)
+    protocol = OPTIMIZER_PROTOCOL if optimizer_settings is not None else PROTOCOL
+    initial = _initial_checkpoint(init_checkpoint) if init_checkpoint else None
     records = [validate_record(r) for r in records]
     if not records or len({r["id"] for r in records}) != len(records):
         raise ValueError("Input images must have unique IDs and cannot be empty")
@@ -168,8 +269,12 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p,
         allow_whole_claim_negative=True, skip_no_negative=True,
         audit_loss_change=audit_loss_change)
+    if optimizer_settings is not None:
+        settings.update(optimizer=optimizer_settings, audit_forward_mode="grad_enabled_before_and_after")
+    if initial is not None:
+        settings["initial_checkpoint"] = initial
     signature = backend_signature(backend, config)
-    plan = {"schema": PROTOCOL, "records_sha256": _digest(records),
+    plan = {"schema": protocol, "records_sha256": _digest(records),
             "image_count": len(records), "settings": settings, "signature": signature,
             "feedback": getattr(feedback_fn, "protocol", None), "config": config or {}}
     plan_hash = _digest(plan)
@@ -184,7 +289,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
 
     counts, reasons = Counter(attempted=0, updated=0, skipped=0), Counter()
     history = b""
-    resumed, rng_state, checkpoint = None, None, None
+    resumed, rng_state, checkpoint, optimizer_state = None, None, None, None
     if resume:
         if resume == "auto":
             pointer = root / "latest_checkpoint.json"
@@ -198,11 +303,20 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         else:
             checkpoint = Path(resume).resolve()
         if checkpoint:
-            resumed, history, rng_state = _load_checkpoint(checkpoint, plan_hash=plan_hash,
-                signature=signature, records=records, seed=seed)
+            resumed, history, rng_state, optimizer_state = _load_checkpoint(checkpoint, plan_hash=plan_hash,
+                signature=signature, records=records, seed=seed, optimizer_settings=optimizer_settings)
             backend.load_checkpoint(checkpoint)
             counts.update(resumed["counts"])
             reasons.update(resumed["reasons"])
+    if checkpoint is None and initial is not None:
+        backend.load_checkpoint(Path(initial["path"]))
+    parameters = [parameter for parameter in backend.model.parameters() if parameter.requires_grad]
+    optimizer = (torch.optim.AdamW(parameters, lr=lr, betas=tuple(optimizer_settings["betas"]),
+                    eps=optimizer_settings["eps"], weight_decay=optimizer_settings["weight_decay"])
+                 if optimizer_settings is not None else None)
+    if optimizer_state is not None:
+        _check_optimizer_state(optimizer_state, optimizer_settings, parameters, counts["updated"])
+        optimizer.load_state_dict(optimizer_state)
     session = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
     for name in ("steps.jsonl", "metrics.jsonl", "manifest.json", "training_metrics_summary.json"):
         source = root / name
@@ -215,19 +329,23 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     steps_path = root / "steps.jsonl"
     steps_path.write_bytes(history)
     manifest = {"status": "running", "started_utc": _now(), "updated_utc": _now(),
-        "protocol": PROTOCOL, "plan_sha256": plan_hash, "settings": settings,
+        "protocol": protocol, "plan_sha256": plan_hash, "settings": settings,
         "target_updates": max_updates, "max_attempts": max_attempts,
         "checkpoint_every": checkpoint_every, "checkpoint_step_unit": "successful_updates",
         "image_count": len(records), "counts": dict(counts), "reasons": dict(reasons),
         "resume_from": str(checkpoint) if checkpoint else None, "session": session,
         "negative_scope": "whole_atomic_claim_source_anchors_not_verified_error_words",
-        "optimizer_state": "none: manual SGD without momentum or scheduler",
+        "optimizer_state": ("sealed AdamW moments and step count; projected/capped actual update"
+                            if optimizer is not None else "none: manual SGD without momentum or scheduler"),
         "provenance": provenance()}
     write_json(root / "manifest.json", manifest)
 
     def state():
-        return {"plan_sha256": plan_hash, "signature": signature,
-                "counts": dict(counts), "reasons": dict(reasons), "session": session}
+        payload = {"plan_sha256": plan_hash, "signature": signature,
+                   "counts": dict(counts), "reasons": dict(reasons), "session": session}
+        if optimizer_settings is not None:
+            payload["optimizer"] = optimizer_settings
+        return payload
 
     def status(stage, **extra):
         manifest.update(status="running", stage=stage, updated_utc=_now(),
@@ -239,7 +357,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     else:
         seed_everything(seed)
     if checkpoint is None:
-        checkpoint = _save_checkpoint(backend, root, "checkpoint-000000", steps_path, state())
+        checkpoint = _save_checkpoint(backend, root, "checkpoint-000000", steps_path, state(), optimizer)
     metrics = TrainingMetrics(root, tensorboard=tensorboard)
     for line in history.splitlines():
         item = json.loads(line)
@@ -303,15 +421,18 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                             nll = backend.token_nll(feedback, ids, image_root=image_root)
                             pos, neg, stats = masked_objectives(nll, units)
                             row["objectives"] = stats
+                            options = {"optimizer": optimizer} if optimizer is not None else {}
                             row.update(response_step(backend.model, pos, neg, mode="modulated",
-                                lr=lr, alpha=alpha, beta=beta, max_update_norm=max_update_norm))
+                                lr=lr, alpha=alpha, beta=beta, max_update_norm=max_update_norm, **options))
                             del nll, pos, neg
                             if audit_loss_change and not row["skipped"]:
-                                with torch.no_grad():
+                                with (torch.enable_grad() if optimizer is not None else torch.no_grad()):
                                     after = backend.token_nll(feedback, ids, image_root=image_root)
                                     p_after, n_after, _ = masked_objectives(after, units)
-                                row["positive_loss_after"] = float(p_after) if p_after is not None else None
-                                row["negative_loss_after"] = float(n_after) if n_after is not None else None
+                                row["positive_loss_after"] = float(p_after.detach()) if p_after is not None else None
+                                row["negative_loss_after"] = float(n_after.detach()) if n_after is not None else None
+                                if optimizer is not None:
+                                    row["audit_forward_mode"] = "grad_enabled_before_and_after"
                                 del after, p_after, n_after
                 counts["attempted"] += 1
                 counts["skipped" if row["skipped"] else "updated"] += 1
@@ -327,7 +448,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                 if not row["skipped"] and counts["updated"] % checkpoint_every == 0:
                     status("checkpoint")
                     checkpoint = _save_checkpoint(backend, root,
-                        f"checkpoint-{counts['updated']:06d}", steps_path, state())
+                        f"checkpoint-{counts['updated']:06d}", steps_path, state(), optimizer)
                 if counts["attempted"] % log_every == 0:
                     print(json.dumps({"attempt": attempt, "updated": counts["updated"],
                         "skipped": counts["skipped"], "reason": row["reason"],
@@ -336,7 +457,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         latest = json.loads((checkpoint / "online_state.json").read_text(encoding="utf-8"))
         if latest["counts"] != dict(counts):
             checkpoint = _save_checkpoint(backend, root,
-                f"checkpoint-{counts['updated']:06d}-attempt-{counts['attempted']:08d}", steps_path, state())
+                f"checkpoint-{counts['updated']:06d}-attempt-{counts['attempted']:08d}", steps_path, state(), optimizer)
         complete = counts["updated"] >= max_updates
         manifest.update(status="completed" if complete else "target_not_reached", stage="finished",
             counts=dict(counts), reasons=dict(reasons), finished_utc=_now(),

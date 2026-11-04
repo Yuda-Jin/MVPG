@@ -69,11 +69,14 @@ def online_checkpoint_state(checkpoint, weights):
     This is an integrity check, not a claim that the training labels are true.
     """
     state = read(checkpoint / "online_state.json")
-    require(isinstance(state, dict) and state.get("schema") == "current_policy_faithscore_claim_sgd_v1",
+    require(isinstance(state, dict) and state.get("schema") in {
+                "current_policy_faithscore_claim_sgd_v1", "current_policy_faithscore_claim_optimizer_v2"},
             "Unsupported online checkpoint schema")
     require(".pending-" not in checkpoint.name, "Online checkpoint is an unpublished pending snapshot")
     files = state.get("files")
     required = {weights.name, "adapter_config.json", "history.jsonl", "rng_state.pt"}
+    if state.get("schema") == "current_policy_faithscore_claim_optimizer_v2":
+        required.add("optimizer_state.pt")
     require(isinstance(files, dict) and required <= files.keys(),
             "Online checkpoint lacks sealed adapter, config, history or RNG files")
     for name, expected in files.items():

@@ -297,6 +297,34 @@ def test_online_snapshot_rejects_unpublished_pending_directory(tmp_path):
         ec.checkpoint_info(checkpoint)
 
 
+def optimizer_online_snapshot(tmp_path):
+    checkpoint, state = online_snapshot(tmp_path)
+    state["schema"] = "current_policy_faithscore_claim_optimizer_v2"
+    (checkpoint / "optimizer_state.pt").write_bytes(b"sealed-adamw-state")
+    state["files"]["optimizer_state.pt"] = ec.sha(checkpoint / "optimizer_state.pt")
+    dump(checkpoint / "online_state.json", state)
+    return checkpoint, state
+
+
+def test_stateful_online_checkpoint_is_evaluable(tmp_path):
+    checkpoint, _ = optimizer_online_snapshot(tmp_path)
+    assert ec.checkpoint_info(checkpoint)["step"] == 2
+
+
+@pytest.mark.parametrize("damage", ["unsealed", "changed", "missing"])
+def test_stateful_online_checkpoint_requires_sealed_optimizer_state(tmp_path, damage):
+    checkpoint, state = optimizer_online_snapshot(tmp_path)
+    if damage == "unsealed":
+        del state["files"]["optimizer_state.pt"]
+        dump(checkpoint / "online_state.json", state)
+    elif damage == "changed":
+        (checkpoint / "optimizer_state.pt").write_bytes(b"another-state")
+    else:
+        (checkpoint / "optimizer_state.pt").unlink()
+    with pytest.raises(ValueError, match="lacks sealed|hash differs|missing"):
+        ec.checkpoint_info(checkpoint)
+
+
 def test_per_run_lock_rejects_concurrent_writer(tmp_path):
     with ec.run_lock(tmp_path):
         with pytest.raises(ValueError, match="Another evaluation"):
