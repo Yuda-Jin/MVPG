@@ -162,3 +162,29 @@ def test_steps_need_baseline_and_unique_increasing_updates(tmp_path):
     for steps in ("500,1000", "0,500,500", "0,1000,500", "0,-1"):
         with pytest.raises(SystemExit):
             er.parse_args(common + ["--steps", steps])
+
+
+def test_explicit_single_checkpoint_accepts_only_one_nonnegative_step(tmp_path):
+    common = ["--training-dir", str(tmp_path), "--output-dir", str(tmp_path),
+              "--data-root", str(tmp_path), "--single-checkpoint"]
+    args = er.parse_args(common + ["--steps", "500"])
+    assert args.single_checkpoint and args.steps == [500]
+    for steps in ("0,500", "500,1000", "-1"):
+        with pytest.raises(SystemExit):
+            er.parse_args(common + ["--steps", steps])
+
+
+def test_single_checkpoint_report_does_not_invent_baseline_deltas(evaluation, monkeypatch):
+    monkeypatch.undo()
+    evaluation.protocol["checkpoints"] = [{"step": 500, "checkpoint": "/trained"}]
+    root, _ = evaluation.paths_for(500, "qa")
+    (root / "logs/qa_score.log").write_text("all 72.0\n")
+    evaluation.state["stages"]["000500/qa_score"] = {"status": "completed"}
+    evaluation.publish()
+    report = er.read(evaluation.root / "results.json")
+    assert [row["step"] for row in report["checkpoints"]] == [500]
+    assert report["checkpoints"][0]["deltas_from_step0"] == {}
+    assert report["baseline_comparison"] == "unavailable_without_fresh_step0_evaluation"
+    text = (evaluation.root / "results.md").read_text(encoding="utf-8")
+    assert "No fresh step 0 baseline" in text
+    assert "Parentheses show change" not in text

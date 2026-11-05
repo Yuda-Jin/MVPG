@@ -93,7 +93,7 @@ def make_protocol(args, env):
         REPO / "run/summarize_eval_results.py", REPO / "mvpg_run/eval_batch.py",
         REPO / "mvpg_run/llava_inference.py"]
     require(all(path.is_file() for path in data_files + code), "Required benchmark data or implementation is missing")
-    return {"schema": "faithscore_retention_evaluation_v1", "checkpoints": infos,
+    protocol = {"schema": "faithscore_retention_evaluation_v1", "checkpoints": infos,
             "data_root": str(args.data_root), "batch_size": args.batch_size,
             "generation": {"temperature": 0.0, "image_aspect_ratio": "pad", "conv_mode": "llava_v1",
                            "precision": "bf16", "caption_max_new_tokens": 1024, "pope_max_new_tokens": 64},
@@ -103,6 +103,9 @@ def make_protocol(args, env):
                       "thinking": env.get("JUDGE_THINKING") or None},
             "sources_sha256": {str(path.resolve()): sha(path) for path in data_files},
             "implementation_sha256": {str(path.resolve()): sha(path) for path in code}}
+    if getattr(args, "single_checkpoint", False):
+        protocol["evaluation_mode"] = "single_checkpoint_without_fresh_baseline"
+    return protocol
 
 
 def validate_answers(bench, answer, source):
@@ -363,6 +366,7 @@ class Evaluation:
                 if self.state["stages"].get(f"{step:06d}/{bench}_generate", {}).get("status") == "completed":
                     lengths[bench] = answer_lengths(bench, self.details / f"step-{step:06d}/answers/{bench}.jsonl")
             rows.append({"step": step, "checkpoint": info["checkpoint"], "metrics": metrics, "response_lengths": lengths})
+        has_baseline = any(row["step"] == 0 for row in rows)
         baseline = next((row["metrics"] for row in rows if row["step"] == 0), {})
         for row in rows:
             row["deltas_from_step0"] = {key: value - baseline[key] for key, value in row["metrics"].items() if key in baseline}
@@ -372,6 +376,9 @@ class Evaluation:
                       "DeepSeek judge scores are diagnostic and are not directly comparable to paper GPT judge scores.",
                       "Training pseudo-label rates are not benchmark hallucination rates.",
                       "A monotonic increase requires the same metric to worsen across the checkpoint sequence."]}
+        if not has_baseline:
+            report["baseline_comparison"] = "unavailable_without_fresh_step0_evaluation"
+            report["limitations"].append("Only the selected checkpoint is evaluated; no fresh step 0 baseline or baseline deltas are reported.")
         dump(self.root / "results.json", report)
         steps = [row["step"] for row in rows]
         text = ["# Capability and hallucination checkpoint comparison", "", f"Status: **{self.state['status']}**. Judge: `{self.protocol['judge']['model']}`.", "",
@@ -388,7 +395,9 @@ class Evaluation:
                     cell += f" ({delta * scale:+.2f})"
                 cells.append(cell)
             text.append("| " + title + " | " + " | ".join(cells) + " |")
-        text += ["", "Parentheses show change from step 0, in the displayed units.", "",
+        baseline_note = ("Parentheses show change from step 0, in the displayed units." if has_baseline else
+                         "No fresh step 0 baseline was evaluated. Baseline deltas are unavailable.")
+        text += ["", baseline_note, "",
                  "## Response length", "", "| Benchmark / mean words | " + " | ".join(f"Step {step}" for step in steps) + " |",
                  "| --- | " + " | ".join("---:" for _ in steps) + " |"]
         for bench in BENCHMARKS:
@@ -425,13 +434,18 @@ def parse_args(argv=None):
     parser.add_argument("--model-base")
     parser.add_argument("--env-file", type=Path, default=REPO / ".env")
     parser.add_argument("--steps", default="0,500,1000")
+    parser.add_argument("--single-checkpoint", action="store_true",
+                        help="Evaluate exactly one selected checkpoint without a fresh step 0 baseline")
     parser.add_argument("--batch-size", type=int, default=16)
     args = parser.parse_args(argv)
     try:
         args.steps = [int(item) for item in args.steps.split(",")]
     except ValueError:
         parser.error("--steps must be comma-separated integer update counts")
-    if not args.steps or args.steps[0] != 0 or args.steps != sorted(set(args.steps)) or args.batch_size < 1:
+    if args.single_checkpoint:
+        if len(args.steps) != 1 or args.steps[0] < 0 or args.batch_size < 1:
+            parser.error("--single-checkpoint requires exactly one nonnegative --steps value and a positive batch-size")
+    elif not args.steps or args.steps[0] != 0 or args.steps != sorted(set(args.steps)) or args.batch_size < 1:
         parser.error("--steps must start with 0, be unique and increasing; batch-size must be positive")
     for name in ("training_dir", "output_dir", "data_root", "env_file"):
         setattr(args, name, getattr(args, name).expanduser().resolve())
