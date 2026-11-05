@@ -46,6 +46,11 @@ def build_parser():
     parser.add_argument("--lora-rank", type=int, default=16)
     parser.add_argument("--lora-alpha", type=int, default=32)
     parser.add_argument("--resume", help="auto, or an immutable online checkpoint directory")
+    parser.add_argument("--continue-from", help="Extend a sealed completed attempt-budget checkpoint into a NEW output directory; budgets stay cumulative")
+    parser.add_argument("--routing-window-start", type=int,
+                        help="Only summarize routed attempts after this number; defaults to the continuation parent count")
+    parser.add_argument("--routing-window-size", type=int, default=100,
+                        help="Committed image-attempts per routing summary window (default: 100)")
     parser.add_argument("--init-checkpoint", help="Sealed zero-update snapshot for a new experiment; not a continuation of its counters")
     parser.add_argument("--tensorboard", action="store_true")
     parser.add_argument("--audit-loss-change", action="store_true")
@@ -162,6 +167,11 @@ def main(argv=None):
         REPO / "mvpg_run/llava_inference.py"]
     if args.positive_objective == "reference_kl" or args.feedback_routing == "split_nll_kl":
         source_files.append(REPO / "mvpg_run/claim_feedback/metrics.py")
+    saved_plan_path = Path(args.output_dir) / "plan.json"
+    has_saved_windows = (saved_plan_path.is_file()
+        and bool(json.loads(saved_plan_path.read_text(encoding="utf-8")).get("routing_windows")))
+    if args.continue_from or args.routing_window_start is not None or has_saved_windows:
+        source_files.append(REPO / "mvpg_run/claim_feedback/routing_windows.py")
     configuration["source_sha256"] = {
         str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files}
     result = train_online(backend, records, feedback, args.output_dir,
@@ -175,7 +185,9 @@ def main(argv=None):
         optimizer_eps=args.optimizer_eps, weight_decay=args.weight_decay, init_checkpoint=args.init_checkpoint,
         budget_unit=args.budget_unit, checkpoint_every_attempts=args.checkpoint_every_attempts,
         positive_objective=args.positive_objective, feedback_routing=args.feedback_routing,
-        retention_kl_coefficient=args.retention_kl_coefficient)
+        retention_kl_coefficient=args.retention_kl_coefficient,
+        continue_from=args.continue_from, routing_window_start=args.routing_window_start,
+        routing_window_size=args.routing_window_size)
     print(json.dumps(result, ensure_ascii=False), flush=True)
     return 0
 

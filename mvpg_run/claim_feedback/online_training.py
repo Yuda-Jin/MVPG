@@ -17,6 +17,7 @@ import random
 import shutil
 import time
 import uuid
+import copy
 
 from .backends import response_tokens
 from .checkpointing import backend_signature, capture_rng_state, restore_rng_state
@@ -187,6 +188,70 @@ def _load_checkpoint(path, *, plan_hash, signature, records, seed, optimizer_set
     return state, history, torch.load(path / "rng_state.pt", map_location="cpu", weights_only=True), optimizer_state
 
 
+def _continuation_semantics(plan):
+    """Only cumulative budget and recorded source revisions may be different."""
+    result = copy.deepcopy(plan)
+    result.pop("continuation", None)
+    result.pop("routing_windows", None)
+    result.get("settings", {}).pop("target_attempts", None)
+    result.get("config", {}).pop("source_sha256", None)
+    return result
+
+
+def _prepare_continuation(checkpoint, plan, *, records, seed, optimizer_settings,
+                          max_attempts, checkpoint_every):
+    """Validate a sealed completed parent without modifying its experiment."""
+    checkpoint = Path(checkpoint).expanduser().resolve()
+    parent_root = checkpoint.parent
+    parent_plan_path = parent_root / "plan.json"
+    parent_plan = json.loads(parent_plan_path.read_text(encoding="utf-8"))
+    parent_hash = _digest(parent_plan)
+    if (plan["settings"].get("budget_unit") != "attempts"
+            or parent_plan.get("settings", {}).get("budget_unit") != "attempts"):
+        raise ValueError("Continuation requires a cumulative image-attempt budget")
+    # The initial zero-step adapter remains part of the lineage, but must never
+    # replace the parent's trained adapter or reset counters on continuation.
+    previous_initial = parent_plan.get("settings", {}).get("initial_checkpoint")
+    if previous_initial is not None and "initial_checkpoint" not in plan["settings"]:
+        plan["settings"]["initial_checkpoint"] = copy.deepcopy(previous_initial)
+    if _continuation_semantics(parent_plan) != _continuation_semantics(plan):
+        raise ValueError("Continuation training semantics changed; only a larger budget and source hashes are allowed")
+    parent_manifest = json.loads((parent_root / "manifest.json").read_text(encoding="utf-8"))
+    if parent_manifest.get("plan_sha256") != parent_hash or parent_manifest.get("checkpoint_every") != checkpoint_every:
+        raise ValueError("Continuation parent manifest or checkpoint interval changed")
+    loaded = _load_checkpoint(checkpoint, plan_hash=parent_hash, signature=plan["signature"],
+        records=records, seed=seed, optimizer_settings=optimizer_settings)
+    state = loaded[0]
+    old_target = parent_plan["settings"].get("target_attempts")
+    if (type(old_target) is not int or state["counts"]["attempted"] != old_target
+            or max_attempts <= old_target):
+        raise ValueError("Continuation must extend a completed sealed attempt budget")
+    old_sources = parent_plan.get("config", {}).get("source_sha256", {})
+    new_sources = plan.get("config", {}).get("source_sha256", {})
+    if not isinstance(old_sources, dict) or not isinstance(new_sources, dict):
+        raise ValueError("Continuation source hashes must be objects")
+    info = {
+        "schema": "sealed_online_attempt_continuation_v1",
+        "parent_checkpoint": str(checkpoint),
+        "parent_state_sha256": _sha(checkpoint / "online_state.json"),
+        "parent_plan": str(parent_plan_path), "parent_plan_sha256": parent_hash,
+        "parent_source_sha256": copy.deepcopy(old_sources),
+        "source_sha256": copy.deepcopy(new_sources),
+        "source_changes": {name: {"parent": old_sources.get(name), "current": new_sources.get(name)}
+                           for name in sorted(old_sources.keys() | new_sources.keys())
+                           if old_sources.get(name) != new_sources.get(name)},
+        "start_counts": dict(state["counts"]),
+        "parent_target_attempts": old_target, "target_attempts": max_attempts,
+        "checkpoint_every": checkpoint_every,
+        "restored": ["adapter", "shared_optimizer_moments_and_step", "rng", "history", "cumulative_image_cursor"],
+        "parent_artifacts": "remain_in_parent_directory_not_copied",
+    }
+    if state.get("routing_counts") is not None:
+        info["start_routing_counts"] = dict(state["routing_counts"])
+    plan["continuation"] = info
+    return checkpoint, loaded
+
+
 def _initial_checkpoint(path):
     """Bind a new experiment to an intact zero-update starting snapshot."""
     checkpoint = Path(path).expanduser().resolve()
@@ -282,7 +347,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                  optimizer_betas=(0.9, 0.999), optimizer_eps=1e-8,
                  weight_decay=0.0, init_checkpoint=None, budget_unit="updates",
                  checkpoint_every_attempts=None, positive_objective="nll",
-                 feedback_routing="legacy", retention_kl_coefficient=0.1):
+                 feedback_routing="legacy", retention_kl_coefficient=0.1,
+                 continue_from=None, routing_window_start=None, routing_window_size=100):
     """Generate fresh text with the current actor before every attempted update.
 
     ``feedback_fn`` must return the same sampled text/IDs with source-anchored
@@ -308,6 +374,12 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     correction updates from retention updates and are sealed with the journal.
     """
     import torch
+    if continue_from and resume not in (None, "auto"):
+        raise ValueError("continue_from permits only resume=auto for subsequent recovery")
+    if routing_window_start is not None and (type(routing_window_start) is not int or routing_window_start < 0):
+        raise ValueError("routing_window_start must be a nonnegative attempt number")
+    if type(routing_window_size) is not int or routing_window_size < 1:
+        raise ValueError("routing_window_size must be a positive integer")
     if feedback_routing not in ("legacy", "split_nll_kl"):
         raise ValueError("feedback_routing must be legacy or split_nll_kl")
     routed = feedback_routing == "split_nll_kl"
@@ -393,10 +465,56 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     plan = {"schema": protocol, "records_sha256": _digest(records),
             "image_count": len(records), "settings": settings, "signature": signature,
             "feedback": getattr(feedback_fn, "protocol", None), "config": config or {}}
-    plan_hash = _digest(plan)
     plan_path = root / "plan.json"
+    saved_plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.exists() else None
+    continuation_loaded, continuation_checkpoint = None, None
+    if saved_plan and saved_plan.get("continuation"):
+        if not resume:
+            raise ValueError("Existing online output requires --resume and an unchanged protocol")
+        plan["continuation"] = copy.deepcopy(saved_plan["continuation"])
+        if checkpoint_every != plan["continuation"]["checkpoint_every"]:
+            raise ValueError("Continuation checkpoint interval must remain unchanged on recovery")
+        if continue_from and str(Path(continue_from).expanduser().resolve()) != plan["continuation"]["parent_checkpoint"]:
+            raise ValueError("Continuation parent differs from the existing output lineage")
+        if initial is None and saved_plan["settings"].get("initial_checkpoint") is not None:
+            settings["initial_checkpoint"] = copy.deepcopy(saved_plan["settings"]["initial_checkpoint"])
+    elif continue_from:
+        if saved_plan is not None:
+            raise ValueError("Continuation requires a new output directory")
+        continuation_checkpoint, continuation_loaded = _prepare_continuation(continue_from, plan,
+            records=records, seed=seed, optimizer_settings=optimizer_settings,
+            max_attempts=max_attempts, checkpoint_every=checkpoint_every)
+    continuation = plan.get("continuation")
+    if (continuation and continuation_loaded is None and resume == "auto"
+            and not (root / "latest_checkpoint.json").exists()):
+        # A process can die after publishing its new plan but before publishing
+        # the local inherited snapshot. Revalidate its pinned parent instead of
+        # silently initializing a zero-step student on the next supervisor run.
+        expected_continuation = copy.deepcopy(continuation)
+        continuation_checkpoint, continuation_loaded = _prepare_continuation(
+            continuation["parent_checkpoint"], plan, records=records, seed=seed,
+            optimizer_settings=optimizer_settings, max_attempts=max_attempts,
+            checkpoint_every=checkpoint_every)
+        if plan["continuation"] != expected_continuation:
+            raise ValueError("Continuation parent provenance changed before local recovery")
+        existing_history = root / "steps.jsonl"
+        if existing_history.exists() and existing_history.read_bytes() != continuation_loaded[1]:
+            raise ValueError("Continuation history has no matching locally sealed checkpoint")
+    if routing_window_start is None:
+        if continuation:
+            routing_window_start = continuation["start_counts"]["attempted"]
+        elif saved_plan and saved_plan.get("routing_windows"):
+            routing_window_start = saved_plan["routing_windows"]["start_attempt"]
+    if routing_window_start is not None:
+        if not routed or budget_unit != "attempts":
+            raise ValueError("Routing windows require split_nll_kl and an attempt budget")
+        if continuation and routing_window_start != continuation["start_counts"]["attempted"]:
+            raise ValueError("Continuation routing windows must begin after the parent attempt count")
+        plan["routing_windows"] = dict(start_attempt=routing_window_start,
+            window_size=routing_window_size, scope="new_committed_attempts_only_no_parent_backfill")
+    plan_hash = _digest(plan)
     if plan_path.exists():
-        if not resume or json.loads(plan_path.read_text(encoding="utf-8")) != plan:
+        if not resume or saved_plan != plan:
             raise ValueError("Existing online output requires --resume and an unchanged protocol")
     else:
         if any(root.iterdir()):
@@ -406,7 +524,13 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     counts, reasons = Counter(attempted=0, updated=0, skipped=0), Counter()
     history = b""
     resumed, rng_state, checkpoint, optimizer_state = None, None, None, None
-    if resume:
+    if continuation_loaded is not None:
+        checkpoint = continuation_checkpoint
+        resumed, history, rng_state, optimizer_state = continuation_loaded
+        backend.load_checkpoint(checkpoint)
+        counts.update(resumed["counts"])
+        reasons.update(resumed["reasons"])
+    elif resume:
         if resume == "auto":
             pointer = root / "latest_checkpoint.json"
             if pointer.exists():
@@ -472,6 +596,10 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         retention_kl_coefficient=float(retention_kl_coefficient),
                         retention_max_update_norm=routing_settings["retention_max_update_norm"],
                         routing_counts=dict(routing_counts))
+    if continuation:
+        manifest["continuation"] = copy.deepcopy(continuation)
+    if plan.get("routing_windows"):
+        manifest["routing_windows"] = dict(plan["routing_windows"])
     write_json(root / "manifest.json", manifest)
 
     def state():
@@ -485,6 +613,10 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         if routed:
             payload.update(feedback_routing=feedback_routing, answer_routing=routing_settings,
                            routing_counts=dict(routing_counts))
+        if continuation:
+            payload["continuation"] = copy.deepcopy(continuation)
+        if plan.get("routing_windows"):
+            payload["routing_windows"] = dict(plan["routing_windows"])
         return payload
 
     def status(stage, **extra):
@@ -500,8 +632,17 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         restore_rng_state(rng_state)
     else:
         seed_everything(seed)
-    if checkpoint is None:
+    if continuation_loaded is not None:
+        checkpoint = _save_checkpoint(backend, root,
+            f"checkpoint-{counts['updated']:06d}-continuation-attempt-{counts['attempted']:08d}",
+            steps_path, state(), optimizer)
+    elif checkpoint is None:
         checkpoint = _save_checkpoint(backend, root, "checkpoint-000000", steps_path, state(), optimizer)
+    routing_windows = None
+    if plan.get("routing_windows"):
+        from .routing_windows import RoutingWindowRecorder
+        routing_windows = RoutingWindowRecorder(root, start_attempt=routing_window_start, window_size=routing_window_size)
+        routing_windows.rebuild(json.loads(line) for line in history.splitlines())
     metrics = TrainingMetrics(root, tensorboard=tensorboard)
     for line in history.splitlines():
         item = json.loads(line)
@@ -602,6 +743,10 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                     "positive_claims": labels["+"], "negative_claims": labels["-"],
                     "uncertain_claims": labels["?"], "generation_seconds": generation_seconds,
                     "feedback_seconds": feedback_seconds,
+                    "response_words": len(generated["response"].split()),
+                    "response_characters": len(generated["response"]),
+                    "rejected_candidate_count": (len(feedback.get("metadata", {}).get("decomposition", {}).get("rejected") or [])
+                                                  if feedback is not None else None),
                     "artifact": str(path.relative_to(root))}
                 if positive_objective == "reference_kl":
                     row["positive_objective"] = positive_objective
@@ -653,6 +798,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                 if cuda_devices:
                     row["gpu_peak_allocated_bytes"] = sum(torch.cuda.max_memory_allocated(d) for d in cuda_devices)
                 _append(log, row)
+                if routing_windows is not None:
+                    routing_windows.record(row)
                 metrics.record(row, record_index=index)
                 write_json(root / "training_metrics_summary.json", metrics.summary())
                 status("attempt_committed")
