@@ -28,6 +28,15 @@ from .training import TrainingTargetNotReached, provenance, seed_everything, wri
 
 PROTOCOL = "current_policy_faithscore_claim_sgd_v1"
 OPTIMIZER_PROTOCOL = "current_policy_faithscore_claim_optimizer_v2"
+REFERENCE_KL_SETTINGS = {
+    "direction": "reference_to_student",
+    "reference_policy": "original_frozen_base_without_lora",
+    "vocabulary": "full",
+    "positions": "aligned_positive_response_tokens_only",
+    "temperature": 1.0,
+    "eos": "included_in_vocabulary_no_additional_target_positions",
+    "retention_guarantee": "local_first_order_only_not_a_finite_step_kl_bound",
+}
 
 
 def _now():
@@ -234,7 +243,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                  audit_loss_change=False, log_every=1, optimizer_name="sgd",
                  optimizer_betas=(0.9, 0.999), optimizer_eps=1e-8,
                  weight_decay=0.0, init_checkpoint=None, budget_unit="updates",
-                 checkpoint_every_attempts=None):
+                 checkpoint_every_attempts=None, positive_objective="nll"):
     """Generate fresh text with the current actor before every attempted update.
 
     ``feedback_fn`` must return the same sampled text/IDs with source-anchored
@@ -247,8 +256,17 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     Recoverable atomic-decomposition failures also consume one such generation
     and are recorded without visual labels. The default update-budget protocol
     remains unchanged. Optional attempt snapshots limit work lost to a crash.
+
+    ``positive_objective='reference_kl'`` replaces supported-token NLL with
+    full-vocabulary KL(original frozen base || student) at the same positive
+    anchors. Unsupported anchors retain their NLL-increasing correction. This
+    is a regularizer and local direction guard, not a finite-step KL bound.
     """
     import torch
+    if positive_objective not in ("nll", "reference_kl"):
+        raise ValueError("positive_objective must be nll or reference_kl")
+    if positive_objective == "reference_kl" and not callable(getattr(backend, "token_nll_and_reference_kl", None)):
+        raise ValueError("reference_kl requires backend.token_nll_and_reference_kl")
     for key, value in (("max_updates", max_updates), ("max_attempts", max_attempts),
                        ("checkpoint_every", checkpoint_every), ("log_every", log_every),
                        ("max_new_tokens", max_new_tokens)):
@@ -290,7 +308,13 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         recoverable_decomposition_failure="committed_skip_without_labels")
     if checkpoint_every_attempts is not None:
         settings["checkpoint_every_attempts"] = checkpoint_every_attempts
+    if positive_objective == "reference_kl":
+        settings.update(positive_objective=positive_objective,
+                        positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
     signature = backend_signature(backend, config)
+    if positive_objective == "reference_kl":
+        signature.update(positive_objective=positive_objective,
+                         positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
     plan = {"schema": protocol, "records_sha256": _digest(records),
             "image_count": len(records), "settings": settings, "signature": signature,
             "feedback": getattr(feedback_fn, "protocol", None), "config": config or {}}
@@ -362,6 +386,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         feedback_status_counts=dict(feedback_status_counts))
     if checkpoint_every_attempts is not None:
         manifest["checkpoint_every_attempts"] = checkpoint_every_attempts
+    if positive_objective == "reference_kl":
+        manifest.update(positive_objective=positive_objective,
+                        positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
     write_json(root / "manifest.json", manifest)
 
     def state():
@@ -394,6 +421,13 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     if callable(getattr(feedback_fn, "set_stage_callback", None)):
         feedback_fn.set_stage_callback(lambda stage: status(stage))
     cuda_devices = sorted({p.device.index for p in backend.model.parameters() if p.is_cuda})
+
+    def objectives(record, ids, units):
+        if positive_objective == "reference_kl":
+            nll, token_kl = backend.token_nll_and_reference_kl(record, ids, image_root=image_root)
+            return masked_objectives(nll, units, positive_token_loss=token_kl)
+        return masked_objectives(backend.token_nll(record, ids, image_root=image_root), units)
+
     cached_epoch, order = None, None
     try:
         with steps_path.open("a", encoding="utf-8", newline="\n") as log:
@@ -450,6 +484,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                     "uncertain_claims": labels["?"], "generation_seconds": generation_seconds,
                     "feedback_seconds": feedback_seconds,
                     "artifact": str(path.relative_to(root))}
+                if positive_objective == "reference_kl":
+                    row["positive_objective"] = positive_objective
                 if budget_unit == "attempts":
                     feedback_status = ("feedback_failed" if feedback_error is not None else
                         "no_verifiable_claims" if not feedback["claims"] else
@@ -473,22 +509,24 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         if not any(u["label"] == "-" and u["weight"] > 0 and u["token_indices"] for u in units):
                             row.update(skipped=True, reason="no_aligned_negative_tokens")
                         else:
-                            nll = backend.token_nll(feedback, ids, image_root=image_root)
-                            pos, neg, stats = masked_objectives(nll, units)
+                            pos, neg, stats = objectives(feedback, ids, units)
                             row["objectives"] = stats
                             options = {"optimizer": optimizer} if optimizer is not None else {}
                             row.update(response_step(backend.model, pos, neg, mode="modulated",
                                 lr=lr, alpha=alpha, beta=beta, max_update_norm=max_update_norm, **options))
-                            del nll, pos, neg
+                            if positive_objective == "reference_kl":
+                                row["positive_reference_kl"] = row["positive_loss"]
+                            del pos, neg
                             if audit_loss_change and not row["skipped"]:
                                 with (torch.enable_grad() if optimizer is not None else torch.no_grad()):
-                                    after = backend.token_nll(feedback, ids, image_root=image_root)
-                                    p_after, n_after, _ = masked_objectives(after, units)
+                                    p_after, n_after, _ = objectives(feedback, ids, units)
                                 row["positive_loss_after"] = float(p_after.detach()) if p_after is not None else None
                                 row["negative_loss_after"] = float(n_after.detach()) if n_after is not None else None
+                                if positive_objective == "reference_kl":
+                                    row["positive_reference_kl_after"] = row["positive_loss_after"]
                                 if optimizer is not None:
                                     row["audit_forward_mode"] = "grad_enabled_before_and_after"
-                                del after, p_after, n_after
+                                del p_after, n_after
                 counts["attempted"] += 1
                 counts["skipped" if row["skipped"] else "updated"] += 1
                 reasons[row["reason"]] += 1

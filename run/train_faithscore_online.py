@@ -60,6 +60,8 @@ def build_parser():
     parser.add_argument("--verifier-max-new-tokens", type=int, default=64)
     parser.add_argument("--positive-weight", type=float, default=1.)
     parser.add_argument("--negative-weight", type=float, default=1.)
+    parser.add_argument("--positive-objective", choices=("nll", "reference_kl"), default="nll",
+                        help="Positive anchors use NLL or full-vocabulary KL(original frozen base || student)")
     return parser
 
 
@@ -94,6 +96,11 @@ def make_backend(args):
             self.model.train()
             self.model.config.use_cache = False
             return super().token_nll(record, ids, **kwargs)
+
+        def token_nll_and_reference_kl(self, record, ids, **kwargs):
+            self.model.train()
+            self.model.config.use_cache = False
+            return super().token_nll_and_reference_kl(record, ids, **kwargs)
 
     backend = OnlineLlavaBackend(args.model_name, device=args.device, precision=args.precision,
                                 train=True, lora_rank=args.lora_rank, lora_alpha=args.lora_alpha)
@@ -140,10 +147,14 @@ def main(argv=None):
         "gradient_checkpointing": True, "lora_rank": args.lora_rank, "lora_alpha": args.lora_alpha}
     if args.canonicalize_uncertainty:
         configuration["canonicalize_uncertainty"] = True
+    if args.positive_objective == "reference_kl":
+        configuration["positive_objective"] = args.positive_objective
     source_files = [Path(__file__), *[REPO / "mvpg_run/claim_feedback" / name for name in (
         "online_training.py", "faithscore_runtime.py", "faithscore_feedback.py",
         "faithscore_verifier.py", "optimization.py", "backends.py", "data.py")],
         REPO / "mvpg_run/llava_inference.py"]
+    if args.positive_objective == "reference_kl":
+        source_files.append(REPO / "mvpg_run/claim_feedback/metrics.py")
     configuration["source_sha256"] = {
         str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files}
     result = train_online(backend, records, feedback, args.output_dir,
@@ -155,7 +166,8 @@ def main(argv=None):
         tensorboard=args.tensorboard, audit_loss_change=args.audit_loss_change, log_every=args.log_every,
         optimizer_name=args.optimizer, optimizer_betas=(args.optimizer_beta1, args.optimizer_beta2),
         optimizer_eps=args.optimizer_eps, weight_decay=args.weight_decay, init_checkpoint=args.init_checkpoint,
-        budget_unit=args.budget_unit, checkpoint_every_attempts=args.checkpoint_every_attempts)
+        budget_unit=args.budget_unit, checkpoint_every_attempts=args.checkpoint_every_attempts,
+        positive_objective=args.positive_objective)
     print(json.dumps(result, ensure_ascii=False), flush=True)
     return 0
 

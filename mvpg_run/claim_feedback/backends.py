@@ -78,6 +78,39 @@ def llm_lora_targets(model):
     return sorted(targets)
 
 
+def full_vocab_reference_kl(student_logits, reference_logits):
+    """Per-position KL(reference || student), with a detached full vocabulary.
+
+    Identical log-probability rows have exactly zero value *and* gradient. This
+    exact equality case avoids floating-point residual mass in log-softmax's
+    backward pass falsely activating the optimizer's near-zero protection
+    guard. It is not a tolerance band: every distinct distribution uses KL.
+    No negative-value clipping is applied; roundoff may yield tiny negative
+    values for nearly equal but distinct FP32 distributions.
+    """
+    import torch
+    import torch.nn.functional as F
+    if (not isinstance(student_logits, torch.Tensor)
+            or not isinstance(reference_logits, torch.Tensor)
+            or student_logits.ndim != 2
+            or student_logits.shape != reference_logits.shape
+            or not student_logits.is_floating_point()
+            or not reference_logits.is_floating_point()
+            or student_logits.device != reference_logits.device):
+        raise ValueError("KL needs matching two-dimensional floating-point logits")
+    dtype = torch.float64 if student_logits.dtype == torch.float64 else torch.float32
+    student_logp = F.log_softmax(student_logits.to(dtype=dtype), dim=-1)
+    with torch.no_grad():
+        reference_logp = F.log_softmax(reference_logits.detach().to(dtype=dtype), dim=-1)
+        reference_p = reference_logp.exp()
+        identical = student_logp.detach().eq(reference_logp).all(dim=-1)
+    divergence = (reference_p * (reference_logp - student_logp)).sum(dim=-1)
+    divergence = torch.where(identical, torch.zeros_like(divergence), divergence)
+    if not torch.isfinite(divergence).all().item():
+        raise ValueError("Nonfinite full-vocabulary reference KL")
+    return divergence
+
+
 class FGClipVerifier:
     """A frozen cosine proxy; no absence or relation-entailment guarantee."""
     def __init__(self, root, device="cpu", score_mode="global", image_root=None,
@@ -210,9 +243,8 @@ class LlavaBackend:
                     claims=[], generation={"max_new_tokens": max_new_tokens,
                                             "temperature": temperature, "top_p": top_p})
 
-    def token_nll(self, record, ids, *, image_root=None):
+    def _response_training_inputs(self, record, ids, *, image_root=None):
         torch = self.torch
-        import torch.nn.functional as F
         if not ids:
             raise ValueError("Empty response")
         query, pixels = self._inputs(record, image_root)
@@ -237,11 +269,66 @@ class LlavaBackend:
         context = getattr(self.base.config, "max_position_embeddings", None)
         if context and embeds.shape[1] > context:
             raise ValueError("Multimodal sequence exceeds model context; regenerate shorter responses")
+        return embeds, attention, positions, response[0]
+
+    def _response_training_logits(self, embeds, attention, positions):
         outputs = self.base.get_model()(inputs_embeds=embeds, attention_mask=attention,
                                         use_cache=False, return_dict=True)
         hidden = outputs[0][0, positions - 1].to(self.base.lm_head.weight.dtype)
-        logits = self.base.lm_head(hidden).float()
-        return F.cross_entropy(logits, response[0], reduction="none")
+        return self.base.lm_head(hidden).float()
+
+    def token_nll(self, record, ids, *, image_root=None):
+        import torch.nn.functional as F
+        embeds, attention, positions, response = self._response_training_inputs(
+            record, ids, image_root=image_root)
+        logits = self._response_training_logits(embeds, attention, positions)
+        return F.cross_entropy(logits, response, reduction="none")
+
+    def token_nll_and_reference_kl(self, record, ids, *, image_root=None):
+        """Return student NLL and original-base KL at every response position.
+
+        Both branches see the same image, prompt and original response prefix.
+        The reference is the frozen original model with all LoRA disabled. Its
+        forward runs first, without gradients, so no adapter-state switch can
+        affect later student gradient-checkpoint recomputation. Only adapter
+        parameters may be trainable; no second base model is loaded.
+
+        KL includes every vocabulary dimension, including EOS, at each returned
+        position. The caller still decides which response positions receive
+        positive supervision; this does not add terminal-position supervision.
+        """
+        import torch
+        import torch.nn.functional as F
+        disable = getattr(self.model, "disable_adapter", None)
+        if not callable(disable):
+            raise ValueError("Original-base KL requires a disable_adapter context")
+        if any(parameter.requires_grad and "lora_" not in name
+               for name, parameter in self.model.named_parameters()):
+            raise ValueError("Original-base KL requires all non-LoRA parameters frozen")
+        if any(getattr(module, "disable_adapters", False) is True
+               for module in self.model.modules()):
+            raise ValueError("Student adapters must be enabled before reference KL")
+        modes = [(module, module.training) for module in self.model.modules()]
+        trainability = [(parameter, parameter.requires_grad) for parameter in self.model.parameters()]
+        try:
+            self.model.eval()
+            with disable(), torch.no_grad():
+                embeds, attention, positions, response = self._response_training_inputs(
+                    record, ids, image_root=image_root)
+                reference_logits = self._response_training_logits(embeds, attention, positions)
+        finally:
+            # Restore mixed module states too, rather than assuming every
+            # frozen submodule followed its parent's training flag.
+            for module, training in modes:
+                module.training = training
+            # Older PEFT versions unconditionally enable adapter gradients on
+            # context exit. Preserve frozen or selectively frozen LoRA too.
+            for parameter, requires_grad in trainability:
+                parameter.requires_grad_(requires_grad)
+        student_logits = self._response_training_logits(embeds, attention, positions)
+        nll = F.cross_entropy(student_logits, response, reduction="none")
+        kl = full_vocab_reference_kl(student_logits, reference_logits)
+        return nll, kl
 
     def save(self, path):
         path = Path(path)

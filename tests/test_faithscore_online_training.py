@@ -42,6 +42,29 @@ class Backend:
         self.model.load_state_dict(torch.load(Path(path) / "model.pt", weights_only=True))
 
 
+class ReferenceKLBackend(Backend):
+    """Two shared student logits against a stationary uniform reference."""
+    def __init__(self, fail_at=None):
+        super().__init__(fail_at)
+        with torch.no_grad():
+            self.model.weight.zero_()
+        self.kl_grad_modes = []
+
+    def token_nll(self, *args, **kwargs):
+        raise AssertionError("Reference-KL training must not fall back to positive NLL")
+
+    def token_nll_and_reference_kl(self, record, ids, **kwargs):
+        self.forward_calls += 1
+        self.kl_grad_modes.append(torch.is_grad_enabled())
+        p = self.model.weight[0]
+        zero = p[0] * 0
+        logits = torch.stack((torch.stack((p.sum(), zero)),
+                              torch.stack((p[0] + 2*p[1], zero))))
+        logq = logits.log_softmax(-1)
+        reference = torch.full_like(logq, .5)
+        return -logq[:, 0], (reference * (reference.log() - logq)).sum(-1)
+
+
 class Feedback:
     protocol = {"kind": "fixture-not-a-visual-verifier"}
 
@@ -443,6 +466,98 @@ class OnlineTrainingTest(unittest.TestCase):
              "--checkpoint-every-attempts", "100", "--canonicalize-uncertainty"])
         self.assertEqual((args.budget_unit, args.max_attempts, args.checkpoint_every_attempts), ("attempts", 1000, 100))
         self.assertTrue(args.canonicalize_uncertainty)
+
+
+    def test_reference_kl_is_explicit_in_cli_plan_signature_and_all_rows(self):
+        from run.train_faithscore_online import build_parser
+        required = ["--input", "images", "--output-dir", "out", "--model-name", "base", "--verifier-model", "judge"]
+        self.assertEqual(build_parser().parse_args(required).positive_objective, "nll")
+        self.assertEqual(build_parser().parse_args(required + ["--positive-objective", "reference_kl"]).positive_objective,
+                         "reference_kl")
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "kl"
+            backend = ReferenceKLBackend()
+            result = self.run_training(backend, Feedback({"0"}), root, budget_unit="attempts", max_attempts=5,
+                optimizer_name="adamw", positive_objective="reference_kl", audit_loss_change=True)
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["counts"]["attempted"], 5)
+            self.assertEqual(result["positive_objective"], "reference_kl")
+            self.assertTrue(all(backend.kl_grad_modes))
+            plan = json.loads((root / "plan.json").read_text())
+            self.assertEqual(plan["settings"]["positive_objective"], "reference_kl")
+            self.assertEqual(plan["signature"]["positive_reference_kl"]["reference_policy"], "original_frozen_base_without_lora")
+            self.assertEqual(plan["settings"]["positive_reference_kl"]["vocabulary"], "full")
+            self.assertEqual(plan["settings"]["positive_reference_kl"]["positions"], "aligned_positive_response_tokens_only")
+            rows = read_rows(root)
+            self.assertTrue(any(row["skipped"] for row in rows))
+            self.assertTrue(all(row["positive_objective"] == "reference_kl" for row in rows))
+            for row in rows:
+                if row["skipped"]:
+                    continue
+                self.assertEqual(row["positive_loss"], row["positive_reference_kl"])
+                self.assertEqual(row["positive_loss_after"], row["positive_reference_kl_after"])
+                self.assertEqual(row["audit_forward_mode"], "grad_enabled_before_and_after")
+            updated = [row for row in rows if not row["skipped"]]
+            self.assertGreaterEqual(len(updated), 2)
+            self.assertEqual(updated[0]["positive_loss"], 0.)
+            self.assertEqual(updated[0]["positive_gradient_norm"], 0.)
+            self.assertTrue(any(row["positive_gradient_norm"] > 0 for row in updated[1:]))
+            self.assertTrue(all(torch.isfinite(p).all() for p in backend.model.parameters()))
+
+    def test_reference_kl_capability_failure_precedes_generation_and_output_creation(self):
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "kl"
+            backend = Backend()
+            with self.assertRaisesRegex(ValueError, "token_nll_and_reference_kl"):
+                self.run_training(backend, Feedback(), root, positive_objective="reference_kl")
+            self.assertEqual(backend.generations, [])
+            self.assertFalse(root.exists())
+
+    def test_reference_kl_rejects_resuming_under_a_different_positive_objective(self):
+        with tempfile.TemporaryDirectory() as parent:
+            for original, changed in (("nll", "reference_kl"), ("reference_kl", "nll")):
+                root = Path(parent) / original
+                backend = ReferenceKLBackend() if original == "reference_kl" else Backend()
+                self.run_training(backend, Feedback(), root, budget_unit="attempts", max_attempts=3,
+                    positive_objective=original)
+                next_backend = ReferenceKLBackend() if changed == "reference_kl" else Backend()
+                with self.assertRaisesRegex(ValueError, "unchanged protocol"):
+                    self.run_training(next_backend, Feedback(), root, budget_unit="attempts", max_attempts=3,
+                        positive_objective=changed, resume="auto")
+                self.assertEqual(next_backend.generations, [])
+
+    def test_reference_kl_attempt_resume_restores_weights_optimizer_and_skip_budget(self):
+        with tempfile.TemporaryDirectory() as parent:
+            full_root, crash_root = Path(parent) / "full", Path(parent) / "crash"
+            kwargs = dict(budget_unit="attempts", max_attempts=7, max_updates=1, checkpoint_every=500,
+                checkpoint_every_attempts=2, optimizer_name="adamw", positive_objective="reference_kl")
+            full = ReferenceKLBackend()
+            self.run_training(full, Feedback({"0"}), full_root, **kwargs)
+            with self.assertRaisesRegex(RuntimeError, "intentional"):
+                self.run_training(ReferenceKLBackend(fail_at=3), Feedback({"0"}), crash_root, **kwargs)
+            recovered = ReferenceKLBackend()
+            result = self.run_training(recovered, Feedback({"0"}), crash_root, resume="auto", **kwargs)
+            self.assertEqual(result["counts"]["attempted"], 7)
+            self.assertEqual(len(read_rows(crash_root)), 7)
+            self.assertTrue(any(row["skipped"] for row in read_rows(crash_root)))
+            self.assertEqual(recovered.generations, full.generations[2:])
+            self.assertTrue(torch.equal(recovered.model.weight, full.model.weight))
+            def state(root):
+                checkpoint = root / json.loads((root / "latest_checkpoint.json").read_text())["path"]
+                return torch.load(checkpoint / "optimizer_state.pt", weights_only=True)
+            expected, actual = state(full_root), state(crash_root)
+            self.assertEqual(expected["param_groups"], actual["param_groups"])
+            for index in expected["state"]:
+                for key in ("step", "exp_avg", "exp_avg_sq"):
+                    self.assertTrue(torch.equal(expected["state"][index][key], actual["state"][index][key]))
+
+    def test_reference_kl_all_supported_answers_still_skip_without_forward(self):
+        with tempfile.TemporaryDirectory() as parent:
+            backend = ReferenceKLBackend()
+            result = self.run_training(backend, Feedback({"0", "1", "2"}), Path(parent) / "kl",
+                budget_unit="attempts", max_attempts=4, optimizer_name="adamw", positive_objective="reference_kl")
+            self.assertEqual(result["counts"], {"attempted": 4, "updated": 0, "skipped": 4})
+            self.assertEqual(backend.forward_calls, 0)
 
 
 if __name__ == "__main__":

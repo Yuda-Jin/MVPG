@@ -1,7 +1,7 @@
 """Masked objectives and bounded response updates with direction modulation.
 
-The signs refer to *parameter updates*: error NLL is increased and supported
-NLL is decreased.  Projection is an adaptation of existing gradient-conflict
+The signs refer to *parameter updates*: error NLL is increased and the positive
+objective (NLL or reference KL) is decreased. Projection adapts gradient-conflict
 methods, not an original optimizer.  It only constrains the selected average
 positive loss to first order; it does not guarantee free-generation retention.
 
@@ -36,10 +36,14 @@ def _number(name: str, value: Any, *, minimum: float = 0.0,
     return value
 
 
-def masked_objectives(token_nll: torch.Tensor, units: Iterable[Mapping[str, Any]]):
+def masked_objectives(token_nll: torch.Tensor, units: Iterable[Mapping[str, Any]], *,
+                      positive_token_loss: torch.Tensor | None = None):
     """Return separately normalized (positive, negative, statistics) objectives.
 
-    Each retained unit contributes its mean token NLL, weighted by ``weight``.
+    Each retained unit contributes its mean token loss, weighted by ``weight``.
+    ``positive_token_loss`` may replace NLL only for positive units, for example
+    with full-vocabulary reference KL at the same response-token positions.
+    Negative units always use ``token_nll``. The default remains unchanged.
     Empty, zero-weight, and explicitly unresolved units do not contribute.
     Alignment must already have resolved duplicate ownership: duplicate token
     indices, including indices shared across retained units, raise an error.
@@ -49,13 +53,22 @@ def masked_objectives(token_nll: torch.Tensor, units: Iterable[Mapping[str, Any]
         raise ValueError("token_nll must be a one-dimensional torch.Tensor")
     if not token_nll.is_floating_point() or not torch.isfinite(token_nll).all().item():
         raise ValueError("token_nll must contain finite real floating-point values")
+    if positive_token_loss is not None:
+        if (not isinstance(positive_token_loss, torch.Tensor)
+                or positive_token_loss.shape != token_nll.shape
+                or positive_token_loss.device != token_nll.device):
+            raise ValueError("positive_token_loss must match token_nll shape and device")
+        if (not positive_token_loss.is_floating_point()
+                or not torch.isfinite(positive_token_loss).all().item()):
+            raise ValueError("positive_token_loss must contain finite real floating-point values")
     stats = {"input_units": 0, "skipped_units": 0,
              "positive_units": 0, "negative_units": 0,
              "positive_tokens": 0, "negative_tokens": 0,
              "positive_weight": 0.0, "negative_weight": 0.0}
     groups: dict[str, list[tuple[float, torch.Tensor]]] = {"+": [], "-": []}
     used: set[int] = set()
-    dtype = torch.float64 if token_nll.dtype == torch.float64 else torch.float32
+    dtype = torch.float64 if (token_nll.dtype == torch.float64 or
+        (positive_token_loss is not None and positive_token_loss.dtype == torch.float64)) else torch.float32
     for unit in units:
         stats["input_units"] += 1
         if not isinstance(unit, Mapping):
@@ -81,7 +94,8 @@ def masked_objectives(token_nll: torch.Tensor, units: Iterable[Mapping[str, Any]
             raise ValueError("source-token ownership must be resolved before computing losses")
         used.update(indices)
         index = torch.tensor(indices, dtype=torch.long, device=token_nll.device)
-        mean = token_nll.index_select(0, index).to(dtype=dtype).mean()
+        values = positive_token_loss if label == "+" and positive_token_loss is not None else token_nll
+        mean = values.index_select(0, index).to(dtype=dtype).mean()
         groups[label].append((weight, mean))
         prefix = "positive" if label == "+" else "negative"
         stats[prefix + "_units"] += 1
