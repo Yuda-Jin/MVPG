@@ -62,6 +62,10 @@ def build_parser():
     parser.add_argument("--negative-weight", type=float, default=1.)
     parser.add_argument("--positive-objective", choices=("nll", "reference_kl"), default="nll",
                         help="Positive anchors use NLL or full-vocabulary KL(original frozen base || student)")
+    parser.add_argument("--feedback-routing", choices=("legacy", "split_nll_kl"), default="legacy",
+                        help="split_nll_kl corrects mixed answers with NLL and retains verified all-positive answers with KL")
+    parser.add_argument("--retention-kl-coefficient", type=float, default=0.1,
+                        help="Routed retention multiplies both KL loss and the actual update norm cap by this factor")
     return parser
 
 
@@ -149,11 +153,14 @@ def main(argv=None):
         configuration["canonicalize_uncertainty"] = True
     if args.positive_objective == "reference_kl":
         configuration["positive_objective"] = args.positive_objective
+    if args.feedback_routing == "split_nll_kl":
+        configuration.update(feedback_routing=args.feedback_routing,
+                             retention_kl_coefficient=args.retention_kl_coefficient)
     source_files = [Path(__file__), *[REPO / "mvpg_run/claim_feedback" / name for name in (
         "online_training.py", "faithscore_runtime.py", "faithscore_feedback.py",
         "faithscore_verifier.py", "optimization.py", "backends.py", "data.py")],
         REPO / "mvpg_run/llava_inference.py"]
-    if args.positive_objective == "reference_kl":
+    if args.positive_objective == "reference_kl" or args.feedback_routing == "split_nll_kl":
         source_files.append(REPO / "mvpg_run/claim_feedback/metrics.py")
     configuration["source_sha256"] = {
         str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files}
@@ -167,7 +174,8 @@ def main(argv=None):
         optimizer_name=args.optimizer, optimizer_betas=(args.optimizer_beta1, args.optimizer_beta2),
         optimizer_eps=args.optimizer_eps, weight_decay=args.weight_decay, init_checkpoint=args.init_checkpoint,
         budget_unit=args.budget_unit, checkpoint_every_attempts=args.checkpoint_every_attempts,
-        positive_objective=args.positive_objective)
+        positive_objective=args.positive_objective, feedback_routing=args.feedback_routing,
+        retention_kl_coefficient=args.retention_kl_coefficient)
     print(json.dumps(result, ensure_ascii=False), flush=True)
     return 0
 

@@ -39,6 +39,42 @@ REFERENCE_KL_SETTINGS = {
 }
 
 
+def _routing_counts(rows=()):
+    counts = dict(correction_attempts=0, correction_updates=0, correction_skipped=0,
+                  retention_attempts=0, retention_updates=0, retention_skipped=0,
+                  skipped_feedback_attempts=0)
+    for row in rows:
+        _record_routing(counts, row)
+    return counts
+
+
+def _record_routing(counts, row):
+    if row.get("feedback_routing") != "split_nll_kl":
+        raise ValueError("Routed history contains another feedback mode")
+    branch = row.get("update_branch")
+    if branch == "skip" and row.get("skipped") is True:
+        counts["skipped_feedback_attempts"] += 1
+    elif branch in ("correction", "retention") and isinstance(row.get("skipped"), bool):
+        counts[branch + "_attempts"] += 1
+        counts[branch + ("_skipped" if row["skipped"] else "_updates")] += 1
+    else:
+        raise ValueError("Invalid routed history branch/skip status")
+
+
+def _answer_route(feedback):
+    """An unobserved negative is not evidence of an entirely supported answer."""
+    claims = feedback["claims"]
+    if any(claim["label"] == "-" for claim in claims):
+        return "correction", None
+    if not claims:
+        return "skip", "no_verifiable_claims"
+    if any(claim["label"] != "+" or claim["weight"] <= 0 for claim in claims):
+        return "skip", "unresolved_without_negative"
+    if feedback.get("metadata", {}).get("decomposition", {}).get("rejected"):
+        return "skip", "unverified_rejected_claims"
+    return "retention", None
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -144,6 +180,8 @@ def _load_checkpoint(path, *, plan_hash, signature, records, seed, optimizer_set
         reasons[row["reason"]] += 1
     if updates != counts["updated"] or dict(reasons) != state.get("reasons", {}):
         raise ValueError("Online checkpoint reason/update totals changed")
+    if signature.get("feedback_routing") == "split_nll_kl" and state.get("routing_counts") != _routing_counts(rows):
+        raise ValueError("Routed checkpoint counters differ from the sealed history")
     optimizer_state = (torch.load(path / "optimizer_state.pt", map_location="cpu", weights_only=True)
                        if optimizer_settings is not None else None)
     return state, history, torch.load(path / "rng_state.pt", map_location="cpu", weights_only=True), optimizer_state
@@ -243,7 +281,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                  audit_loss_change=False, log_every=1, optimizer_name="sgd",
                  optimizer_betas=(0.9, 0.999), optimizer_eps=1e-8,
                  weight_decay=0.0, init_checkpoint=None, budget_unit="updates",
-                 checkpoint_every_attempts=None, positive_objective="nll"):
+                 checkpoint_every_attempts=None, positive_objective="nll",
+                 feedback_routing="legacy", retention_kl_coefficient=0.1):
     """Generate fresh text with the current actor before every attempted update.
 
     ``feedback_fn`` must return the same sampled text/IDs with source-anchored
@@ -261,11 +300,28 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     full-vocabulary KL(original frozen base || student) at the same positive
     anchors. Unsupported anchors retain their NLL-increasing correction. This
     is a regularizer and local direction guard, not a finite-step KL bound.
+
+    ``feedback_routing='split_nll_kl'`` instead retains the original mixed-answer
+    NLL correction and uses KL only for fully supported, safely aligned answers.
+    Its coefficient scales both the KL objective and the actual parameter-delta
+    cap. Both branches share optimizer moments; routing counters distinguish
+    correction updates from retention updates and are sealed with the journal.
     """
     import torch
+    if feedback_routing not in ("legacy", "split_nll_kl"):
+        raise ValueError("feedback_routing must be legacy or split_nll_kl")
+    routed = feedback_routing == "split_nll_kl"
+    if routed:
+        if positive_objective != "nll":
+            raise ValueError("split_nll_kl requires positive_objective=nll for correction")
+        if (isinstance(retention_kl_coefficient, bool)
+                or not isinstance(retention_kl_coefficient, (float, int))
+                or not math.isfinite(retention_kl_coefficient)
+                or not 0 < retention_kl_coefficient <= 1):
+            raise ValueError("retention_kl_coefficient must be in (0,1]")
     if positive_objective not in ("nll", "reference_kl"):
         raise ValueError("positive_objective must be nll or reference_kl")
-    if positive_objective == "reference_kl" and not callable(getattr(backend, "token_nll_and_reference_kl", None)):
+    if (positive_objective == "reference_kl" or routed) and not callable(getattr(backend, "token_nll_and_reference_kl", None)):
         raise ValueError("reference_kl requires backend.token_nll_and_reference_kl")
     for key, value in (("max_updates", max_updates), ("max_attempts", max_attempts),
                        ("checkpoint_every", checkpoint_every), ("log_every", log_every),
@@ -311,10 +367,29 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     if positive_objective == "reference_kl":
         settings.update(positive_objective=positive_objective,
                         positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
+    routing_settings = None
+    if routed:
+        routing_settings = dict(
+            correction_objective="positive_nll_and_negative_nll_ascent_with_modulation",
+            retention_reference_kl=dict(REFERENCE_KL_SETTINGS),
+            retention_kl_coefficient=float(retention_kl_coefficient),
+            retention_max_update_norm=max_update_norm * retention_kl_coefficient,
+            retention_coefficient_policy="multiply_KL_and_scale_actual_delta_cap",
+            optimizer_state=("shared_original_optimizer_moments" if optimizer_settings is not None
+                             else "manual_sgd_no_moments"),
+            gate="nonempty_all_supported_positive_weight_no_rejected_or_unresolved_claims",
+            retention_alignment="no_boundary_crossing_truncated_or_unresolved_claims",
+        )
+        settings.update(feedback_routing=feedback_routing, answer_routing=routing_settings,
+                        retention_kl_coefficient=float(retention_kl_coefficient),
+                        retention_max_update_norm=routing_settings["retention_max_update_norm"],
+                        skip_no_negative=False)
     signature = backend_signature(backend, config)
     if positive_objective == "reference_kl":
         signature.update(positive_objective=positive_objective,
                          positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
+    if routed:
+        signature.update(feedback_routing=feedback_routing, answer_routing=routing_settings)
     plan = {"schema": protocol, "records_sha256": _digest(records),
             "image_count": len(records), "settings": settings, "signature": signature,
             "feedback": getattr(feedback_fn, "protocol", None), "config": config or {}}
@@ -371,6 +446,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     steps_path.write_bytes(history)
     feedback_status_counts = Counter(json.loads(line).get("feedback_status", "unknown")
                                      for line in history.splitlines()) if budget_unit == "attempts" else Counter()
+    routing_counts = _routing_counts(json.loads(line) for line in history.splitlines()) if routed else None
+    if routed and resumed is not None and resumed.get("routing_counts") != routing_counts:
+        raise ValueError("Routed checkpoint counters differ from the sealed history")
     manifest = {"status": "running", "started_utc": _now(), "updated_utc": _now(),
         "protocol": protocol, "plan_sha256": plan_hash, "settings": settings,
         "target_updates": max_updates if budget_unit == "updates" else None, "max_attempts": max_attempts,
@@ -389,6 +467,11 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     if positive_objective == "reference_kl":
         manifest.update(positive_objective=positive_objective,
                         positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
+    if routed:
+        manifest.update(feedback_routing=feedback_routing, answer_routing=routing_settings,
+                        retention_kl_coefficient=float(retention_kl_coefficient),
+                        retention_max_update_norm=routing_settings["retention_max_update_norm"],
+                        routing_counts=dict(routing_counts))
     write_json(root / "manifest.json", manifest)
 
     def state():
@@ -399,6 +482,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         if budget_unit == "attempts":
             payload.update(budget_unit="attempts", target_attempts=max_attempts,
                            feedback_status_counts=dict(feedback_status_counts))
+        if routed:
+            payload.update(feedback_routing=feedback_routing, answer_routing=routing_settings,
+                           routing_counts=dict(routing_counts))
         return payload
 
     def status(stage, **extra):
@@ -406,6 +492,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         counts=dict(counts), reasons=dict(reasons), **extra)
         if budget_unit == "attempts":
             manifest["feedback_status_counts"] = dict(feedback_status_counts)
+        if routed:
+            manifest["routing_counts"] = dict(routing_counts)
         write_json(root / "manifest.json", manifest)
 
     if rng_state is not None:
@@ -422,11 +510,42 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         feedback_fn.set_stage_callback(lambda stage: status(stage))
     cuda_devices = sorted({p.device.index for p in backend.model.parameters() if p.is_cuda})
 
-    def objectives(record, ids, units):
-        if positive_objective == "reference_kl":
+    def objectives(record, ids, units, branch=None):
+        if positive_objective == "reference_kl" or branch == "retention":
             nll, token_kl = backend.token_nll_and_reference_kl(record, ids, image_root=image_root)
             return masked_objectives(nll, units, positive_token_loss=token_kl)
         return masked_objectives(backend.token_nll(record, ids, image_root=image_root), units)
+
+    def apply_update(row, feedback, ids, units, branch):
+        pos, neg, stats = objectives(feedback, ids, units, branch)
+        row["objectives"] = stats
+        coefficient = retention_kl_coefficient if branch == "retention" else 1.0
+        cap = max_update_norm * coefficient
+        raw_kl = float(pos.detach()) if pos is not None and branch == "retention" else None
+        if branch == "retention":
+            if neg is not None:
+                raise ValueError("A retention answer cannot contain aligned negative tokens")
+            row.update(retention_kl_coefficient=float(coefficient), positive_reference_kl=raw_kl)
+            pos = coefficient * pos if pos is not None else None
+        if routed:
+            row["effective_max_update_norm"] = cap
+        options = {"optimizer": optimizer} if optimizer is not None else {}
+        row.update(response_step(backend.model, pos, neg, mode="modulated",
+            lr=lr, alpha=alpha, beta=beta, max_update_norm=cap, **options))
+        if positive_objective == "reference_kl":
+            row["positive_reference_kl"] = row["positive_loss"]
+        del pos, neg
+        if audit_loss_change and not row["skipped"]:
+            with (torch.enable_grad() if optimizer is not None else torch.no_grad()):
+                p_after, n_after, _ = objectives(feedback, ids, units, branch)
+            positive_after = float(p_after.detach()) if p_after is not None else None
+            row["positive_loss_after"] = coefficient * positive_after if positive_after is not None else None
+            row["negative_loss_after"] = float(n_after.detach()) if n_after is not None else None
+            if positive_objective == "reference_kl" or branch == "retention":
+                row["positive_reference_kl_after"] = positive_after
+            if optimizer is not None:
+                row["audit_forward_mode"] = "grad_enabled_before_and_after"
+            del p_after, n_after
 
     cached_epoch, order = None, None
     try:
@@ -486,6 +605,12 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                     "artifact": str(path.relative_to(root))}
                 if positive_objective == "reference_kl":
                     row["positive_objective"] = positive_objective
+                update_branch, route_reason = None, None
+                if routed:
+                    update_branch, route_reason = (_answer_route(feedback) if feedback is not None
+                                                  else ("skip", "feedback_failed"))
+                    row.update(feedback_routing=feedback_routing, update_branch=update_branch,
+                               positive_objective="reference_kl" if update_branch == "retention" else "nll")
                 if budget_unit == "attempts":
                     feedback_status = ("feedback_failed" if feedback_error is not None else
                         "no_verifiable_claims" if not feedback["claims"] else
@@ -496,7 +621,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                     feedback_status_counts[feedback_status] += 1
                 if feedback_error is not None:
                     row.update(skipped=True, reason="feedback_failed", feedback_error=feedback_error)
-                elif not labels["-"]:
+                elif routed and update_branch == "skip":
+                    row.update(skipped=True, reason=route_reason)
+                elif not routed and not labels["-"]:
                     row.update(skipped=True, reason="no_negative_claims")
                 else:
                     try:
@@ -506,31 +633,22 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                     else:
                         units, alignment = align_claims(feedback, offsets, allow_whole_claim_negative=True)
                         row.update(units=units, alignment=alignment)
-                        if not any(u["label"] == "-" and u["weight"] > 0 and u["token_indices"] for u in units):
+                        if update_branch == "retention" and any(alignment[key] for key in (
+                                "n_boundary_crossing_claims", "n_truncated_claims", "n_unresolved_claims")):
+                            row.update(skipped=True, reason="unresolved_retention_alignment")
+                        elif update_branch == "retention" and not any(
+                                u["label"] == "+" and u["weight"] > 0 and u["token_indices"] for u in units):
+                            row.update(skipped=True, reason="no_aligned_positive_tokens")
+                        elif update_branch != "retention" and not any(u["label"] == "-" and u["weight"] > 0 and u["token_indices"] for u in units):
                             row.update(skipped=True, reason="no_aligned_negative_tokens")
                         else:
-                            pos, neg, stats = objectives(feedback, ids, units)
-                            row["objectives"] = stats
-                            options = {"optimizer": optimizer} if optimizer is not None else {}
-                            row.update(response_step(backend.model, pos, neg, mode="modulated",
-                                lr=lr, alpha=alpha, beta=beta, max_update_norm=max_update_norm, **options))
-                            if positive_objective == "reference_kl":
-                                row["positive_reference_kl"] = row["positive_loss"]
-                            del pos, neg
-                            if audit_loss_change and not row["skipped"]:
-                                with (torch.enable_grad() if optimizer is not None else torch.no_grad()):
-                                    p_after, n_after, _ = objectives(feedback, ids, units)
-                                row["positive_loss_after"] = float(p_after.detach()) if p_after is not None else None
-                                row["negative_loss_after"] = float(n_after.detach()) if n_after is not None else None
-                                if positive_objective == "reference_kl":
-                                    row["positive_reference_kl_after"] = row["positive_loss_after"]
-                                if optimizer is not None:
-                                    row["audit_forward_mode"] = "grad_enabled_before_and_after"
-                                del p_after, n_after
+                            apply_update(row, feedback, ids, units, update_branch)
                 counts["attempted"] += 1
                 counts["skipped" if row["skipped"] else "updated"] += 1
                 reasons[row["reason"]] += 1
                 row["global_step"] = counts["updated"]
+                if routed:
+                    _record_routing(routing_counts, row)
                 row["elapsed_seconds"] = time.perf_counter() - started
                 if cuda_devices:
                     row["gpu_peak_allocated_bytes"] = sum(torch.cuda.max_memory_allocated(d) for d in cuda_devices)
