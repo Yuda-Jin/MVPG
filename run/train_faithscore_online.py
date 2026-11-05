@@ -23,8 +23,12 @@ def build_parser():
     parser.add_argument("--image-root", default=".")
     parser.add_argument("--max-updates", type=int, default=5000)
     parser.add_argument("--max-attempts", type=int, default=100000)
+    parser.add_argument("--budget-unit", choices=("updates", "attempts"), default="updates",
+                        help="attempts completes after max-attempts image generations, including skipped updates")
     parser.add_argument("--expected-images", type=int, default=5000)
     parser.add_argument("--checkpoint-every", type=int, default=500)
+    parser.add_argument("--checkpoint-every-attempts", type=int,
+                        help="Also seal a checkpoint after this many committed image-generation attempts")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-new-tokens", type=int, default=256)
     parser.add_argument("--temperature", type=float, default=0.7)
@@ -48,6 +52,8 @@ def build_parser():
     parser.add_argument("--log-every", type=int, default=1)
     parser.add_argument("--env-file", default=".env")
     parser.add_argument("--decomposer-model")
+    parser.add_argument("--canonicalize-uncertainty", action="store_true",
+                        help="Ground definite candidate propositions extracted from hedged visual statements")
     parser.add_argument("--api-timeout", type=float, default=120.)
     parser.add_argument("--api-max-retries", type=int, default=3)
     parser.add_argument("--decomposition-max-tokens", type=int, default=4096)
@@ -132,6 +138,8 @@ def main(argv=None):
         "input": str(Path(args.input).resolve()),
         "input_sha256": hashlib.sha256(Path(args.input).read_bytes()).hexdigest(),
         "gradient_checkpointing": True, "lora_rank": args.lora_rank, "lora_alpha": args.lora_alpha}
+    if args.canonicalize_uncertainty:
+        configuration["canonicalize_uncertainty"] = True
     source_files = [Path(__file__), *[REPO / "mvpg_run/claim_feedback" / name for name in (
         "online_training.py", "faithscore_runtime.py", "faithscore_feedback.py",
         "faithscore_verifier.py", "optimization.py", "backends.py", "data.py")],
@@ -146,7 +154,8 @@ def main(argv=None):
         image_root=args.image_root, resume=args.resume, config=configuration,
         tensorboard=args.tensorboard, audit_loss_change=args.audit_loss_change, log_every=args.log_every,
         optimizer_name=args.optimizer, optimizer_betas=(args.optimizer_beta1, args.optimizer_beta2),
-        optimizer_eps=args.optimizer_eps, weight_decay=args.weight_decay, init_checkpoint=args.init_checkpoint)
+        optimizer_eps=args.optimizer_eps, weight_decay=args.weight_decay, init_checkpoint=args.init_checkpoint,
+        budget_unit=args.budget_unit, checkpoint_every_attempts=args.checkpoint_every_attempts)
     print(json.dumps(result, ensure_ascii=False), flush=True)
     return 0
 

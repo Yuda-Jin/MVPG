@@ -284,6 +284,166 @@ class OnlineTrainingTest(unittest.TestCase):
         self.assertEqual((args.optimizer, args.lr, args.optimizer_beta1, args.optimizer_beta2), ("adamw", .002, .8, .99))
         self.assertEqual((args.optimizer_eps, args.weight_decay, args.init_checkpoint), (.000001, .01, "initial"))
 
+    def test_attempt_budget_completes_even_when_every_generation_is_skipped(self):
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "attempts"
+            backend = Backend()
+            result = self.run_training(backend, Feedback({"0", "1", "2"}), root,
+                budget_unit="attempts", max_attempts=7, checkpoint_every_attempts=2,
+                optimizer_name="adamw")
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["budget_unit"], "attempts")
+            self.assertEqual(result["target_attempts"], 7)
+            self.assertIsNone(result["target_updates"])
+            self.assertEqual(result["counts"], {"attempted": 7, "updated": 0, "skipped": 7})
+            self.assertEqual(result["feedback_status_counts"], {"all_claims_supported": 7})
+            self.assertEqual(len(backend.generations), 7)
+            self.assertEqual(backend.forward_calls, 0)
+            pointer = json.loads((root / "latest_checkpoint.json").read_text())
+            self.assertEqual((pointer["attempted"], pointer["updated"]), (7, 0))
+            checkpoint = root / pointer["path"]
+            state = json.loads((checkpoint / "online_state.json").read_text())
+            self.assertEqual(state["counts"], result["counts"])
+            self.assertEqual(state["target_attempts"], 7)
+            self.assertEqual(torch.load(checkpoint / "optimizer_state.pt", weights_only=True)["state"], {})
+            self.assertTrue((root / "checkpoint-000000-attempt-00000002").is_dir())
+            self.assertTrue((root / "checkpoint-000000-attempt-00000006").is_dir())
+
+    def test_attempt_budget_does_not_stop_at_the_successful_update_limit(self):
+        with tempfile.TemporaryDirectory() as parent:
+            backend = Backend()
+            result = self.run_training(backend, Feedback(), Path(parent) / "attempts",
+                budget_unit="attempts", max_attempts=5, max_updates=1, checkpoint_every=500)
+            self.assertEqual(result["counts"], {"attempted": 5, "updated": 5, "skipped": 0})
+            self.assertEqual(len(backend.generations), 5)
+            self.assertEqual(result["status"], "completed")
+
+    def test_attempt_final_snapshot_includes_skips_after_the_last_update(self):
+        class OneUpdateFeedback(Feedback):
+            def __init__(self):
+                super().__init__()
+                self.calls = 0
+
+            def __call__(self, record):
+                self.calls += 1
+                return Feedback(() if self.calls == 1 else {record["id"]})(record)
+
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "attempts"
+            result = self.run_training(Backend(), OneUpdateFeedback(), root, budget_unit="attempts",
+                max_attempts=5, checkpoint_every=1, optimizer_name="adamw")
+            self.assertEqual(result["counts"], {"attempted": 5, "updated": 1, "skipped": 4})
+            pointer = json.loads((root / "latest_checkpoint.json").read_text())
+            self.assertEqual(pointer["path"], "checkpoint-000001-attempt-00000005")
+            state = json.loads((root / pointer["path"] / "online_state.json").read_text())
+            self.assertEqual(state["counts"], result["counts"])
+            self.assertEqual(len((root / pointer["path"] / "history.jsonl").read_text().splitlines()), 5)
+            payload = torch.load(root / pointer["path"] / "optimizer_state.pt", weights_only=True)
+            self.assertTrue(all(float(item["step"]) == 1 for item in payload["state"].values()))
+
+    def test_attempt_checkpoint_resume_keeps_generation_budget_weights_moments_and_rng(self):
+        with tempfile.TemporaryDirectory() as parent:
+            full_root, crash_root = Path(parent) / "full", Path(parent) / "crash"
+            kwargs = dict(budget_unit="attempts", max_attempts=7, max_updates=1,
+                          checkpoint_every=500, checkpoint_every_attempts=2, optimizer_name="adamw")
+            full = Backend()
+            self.run_training(full, Feedback({"0"}), full_root, **kwargs)
+            with self.assertRaisesRegex(RuntimeError, "intentional"):
+                self.run_training(Backend(fail_at=3), Feedback({"0"}), crash_root, **kwargs)
+            pointer = json.loads((crash_root / "latest_checkpoint.json").read_text())
+            self.assertEqual(pointer["attempted"], 2)
+            resumed = Backend()
+            result = self.run_training(resumed, Feedback({"0"}), crash_root, resume="auto", **kwargs)
+            self.assertEqual(result["counts"]["attempted"], 7)
+            self.assertEqual(len(read_rows(crash_root)), 7)
+            self.assertEqual(resumed.generations, full.generations[2:])
+            self.assertTrue(torch.equal(resumed.model.weight, full.model.weight))
+            def optimizer_state(path):
+                checkpoint = path / json.loads((path / "latest_checkpoint.json").read_text())["path"]
+                return torch.load(checkpoint / "optimizer_state.pt", weights_only=True)
+            a, b = optimizer_state(full_root), optimizer_state(crash_root)
+            self.assertEqual(a["param_groups"], b["param_groups"])
+            for index in a["state"]:
+                for key in ("step", "exp_avg", "exp_avg_sq"):
+                    self.assertTrue(torch.equal(a["state"][index][key], b["state"][index][key]))
+
+    def test_attempt_budget_is_frozen_when_resuming(self):
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "attempts"
+            self.run_training(Backend(), Feedback(), root, budget_unit="attempts", max_attempts=3)
+            with self.assertRaisesRegex(ValueError, "unchanged protocol"):
+                self.run_training(Backend(), Feedback(), root, budget_unit="attempts", max_attempts=4, resume="auto")
+
+    def test_exhausted_decomposition_counts_as_a_generation_without_fabricated_labels(self):
+        class FailedFeedback:
+            protocol = {"kind": "always-fails-decomposition"}
+
+            def __call__(self, record):
+                raise RuntimeError("atomic decomposition failed after bounded retries")
+
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "attempts"
+            backend = Backend()
+            result = self.run_training(backend, FailedFeedback(), root, budget_unit="attempts", max_attempts=4)
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["counts"], {"attempted": 4, "updated": 0, "skipped": 4})
+            self.assertEqual(result["reasons"], {"feedback_failed": 4})
+            self.assertEqual(result["feedback_status_counts"], {"feedback_failed": 4})
+            self.assertEqual(backend.forward_calls, 0)
+            for row in read_rows(root):
+                self.assertEqual(row["positive_claims"], 0)
+                self.assertEqual(row["negative_claims"], 0)
+                artifact = json.loads((root / row["artifact"]).read_text())
+                self.assertEqual(artifact["stage"], "feedback_failed")
+                self.assertIn("generated", artifact)
+                self.assertNotIn("feedback", artifact)
+
+    def test_attempt_feedback_status_does_not_treat_empty_or_unknown_claims_as_supported(self):
+        class MixedFeedback(Feedback):
+            def __call__(self, record):
+                result = super().__call__(record)
+                if record["id"] == "0":
+                    result["claims"] = []
+                elif record["id"] == "1":
+                    for claim in result["claims"]:
+                        claim.update(label="?", weight=0.)
+                return result
+
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "attempts"
+            result = self.run_training(Backend(), MixedFeedback({"2"}), root,
+                budget_unit="attempts", max_attempts=3)
+            self.assertEqual(result["feedback_status_counts"], {
+                "no_verifiable_claims": 1, "unresolved_without_negative": 1, "all_claims_supported": 1})
+            self.assertTrue(all(row["reason"] == "no_negative_claims" for row in read_rows(root)))
+
+    def test_feedback_configuration_failure_still_aborts_attempt_budget(self):
+        class FailedFeedback:
+            protocol = {"kind": "bad-configuration"}
+
+            def __call__(self, record):
+                raise RuntimeError("decomposer authentication/configuration error: HTTP 401")
+
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "attempts"
+            with self.assertRaisesRegex(RuntimeError, "configuration"):
+                self.run_training(Backend(), FailedFeedback(), root, budget_unit="attempts", max_attempts=4)
+            manifest = json.loads((root / "manifest.json").read_text())
+            self.assertEqual(manifest["status"], "failed")
+            self.assertEqual(manifest["counts"]["attempted"], 0)
+
+    def test_attempt_and_canonicalization_cli_are_explicit(self):
+        from run.train_faithscore_online import build_parser
+        required = ["--input", "images", "--output-dir", "out", "--model-name", "base", "--verifier-model", "judge"]
+        default = build_parser().parse_args(required)
+        self.assertEqual(default.budget_unit, "updates")
+        self.assertIsNone(default.checkpoint_every_attempts)
+        self.assertFalse(default.canonicalize_uncertainty)
+        args = build_parser().parse_args(required + ["--budget-unit", "attempts", "--max-attempts", "1000",
+             "--checkpoint-every-attempts", "100", "--canonicalize-uncertainty"])
+        self.assertEqual((args.budget_unit, args.max_attempts, args.checkpoint_every_attempts), ("attempts", 1000, 100))
+        self.assertTrue(args.canonicalize_uncertainty)
+
 
 if __name__ == "__main__":
     unittest.main()

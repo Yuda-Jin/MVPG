@@ -188,3 +188,34 @@ def test_single_checkpoint_report_does_not_invent_baseline_deltas(evaluation, mo
     text = (evaluation.root / "results.md").read_text(encoding="utf-8")
     assert "No fresh step 0 baseline" in text
     assert "Parentheses show change" not in text
+
+
+def test_explicit_snapshot_path_accepts_attempt_suffix_without_guessing_steps(tmp_path):
+    checkpoint = tmp_path / "checkpoint-000047-attempt-00001000"
+    common = ["--checkpoint", str(checkpoint), "--output-dir", str(tmp_path / "eval"),
+              "--data-root", str(tmp_path / "data"), "--single-checkpoint"]
+    args = er.parse_args(common)
+    assert args.checkpoint == checkpoint.resolve() and args.steps is None and args.training_dir is None
+    for extra in (["--steps", "1000"], ["--training-dir", str(tmp_path)]):
+        with pytest.raises(SystemExit):
+            er.parse_args(common + extra)
+    with pytest.raises(SystemExit):
+        er.parse_args(common[:-1])
+
+
+def test_explicit_snapshot_protocol_uses_sealed_update_count(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    (data / "mmhal").mkdir(parents=True)
+    (data / "mmhal/response_template.json").write_text("[]")
+    checkpoint = tmp_path / "checkpoint-000047-attempt-00001000"
+    args = er.parse_args(["--checkpoint", str(checkpoint), "--single-checkpoint",
+                         "--output-dir", str(tmp_path / "eval"), "--data-root", str(data)])
+    seen = []
+    def info(path, base):
+        seen.append(path)
+        return {"step": 47, "checkpoint": str(path), "model_base": "/model", "adapter_sha256": {}}
+    monkeypatch.setattr(er, "checkpoint_info", info)
+    protocol = er.make_protocol(args, {})
+    assert seen == [checkpoint.resolve()]
+    assert protocol["checkpoints"][0]["step"] == 47
+    assert protocol["evaluation_mode"] == "single_checkpoint_without_fresh_baseline"

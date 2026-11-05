@@ -75,9 +75,15 @@ def sources(data_root):
 
 def make_protocol(args, env):
     paths = sources(args.data_root)
-    infos = [checkpoint_info(args.training_dir / f"checkpoint-{step:06d}", args.model_base)
-             for step in args.steps]
-    require([info["step"] for info in infos] == args.steps, "Checkpoint names and sealed update counts differ")
+    if getattr(args, "checkpoint", None) is not None:
+        info = checkpoint_info(args.checkpoint, args.model_base)
+        require(type(info["step"]) is int and info["step"] >= 0,
+                "Explicit checkpoint needs a verified successful-update count")
+        infos = [info]
+    else:
+        infos = [checkpoint_info(args.training_dir / f"checkpoint-{step:06d}", args.model_base)
+                 for step in args.steps]
+        require([info["step"] for info in infos] == args.steps, "Checkpoint names and sealed update counts differ")
     require(len({info["model_base"] for info in infos}) == 1, "Checkpoints use different base models")
     endpoint = env.get("OPENAI_ENDPOINT") or env.get("OPENAI_BASE_URL") or None
     if endpoint:
@@ -428,18 +434,28 @@ class Evaluation:
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--training-dir", required=True, type=Path)
+    selected = parser.add_mutually_exclusive_group(required=True)
+    selected.add_argument("--training-dir", type=Path)
+    selected.add_argument("--checkpoint", type=Path,
+                          help="Exact sealed snapshot path, including attempt-suffixed final checkpoints")
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--data-root", required=True, type=Path)
     parser.add_argument("--model-base")
     parser.add_argument("--env-file", type=Path, default=REPO / ".env")
-    parser.add_argument("--steps", default="0,500,1000")
+    parser.add_argument("--steps", default=None)
     parser.add_argument("--single-checkpoint", action="store_true",
                         help="Evaluate exactly one selected checkpoint without a fresh step 0 baseline")
     parser.add_argument("--batch-size", type=int, default=16)
     args = parser.parse_args(argv)
+    if args.checkpoint is not None:
+        if not args.single_checkpoint or args.steps is not None or args.batch_size < 1:
+            parser.error("--checkpoint requires --single-checkpoint, no --steps, and a positive batch-size")
+        args.steps = None
+        for name in ("checkpoint", "output_dir", "data_root", "env_file"):
+            setattr(args, name, getattr(args, name).expanduser().resolve())
+        return args
     try:
-        args.steps = [int(item) for item in args.steps.split(",")]
+        args.steps = [int(item) for item in (args.steps or "0,500,1000").split(",")]
     except ValueError:
         parser.error("--steps must be comma-separated integer update counts")
     if args.single_checkpoint:

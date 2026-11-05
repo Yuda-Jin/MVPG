@@ -233,13 +233,20 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                  image_root=".", resume=None, config=None, tensorboard=False,
                  audit_loss_change=False, log_every=1, optimizer_name="sgd",
                  optimizer_betas=(0.9, 0.999), optimizer_eps=1e-8,
-                 weight_decay=0.0, init_checkpoint=None):
+                 weight_decay=0.0, init_checkpoint=None, budget_unit="updates",
+                 checkpoint_every_attempts=None):
     """Generate fresh text with the current actor before every attempted update.
 
     ``feedback_fn`` must return the same sampled text/IDs with source-anchored
     claim labels. FaithScore gives claim labels rather than error-word labels:
     whole-claim negative anchors are an explicit protocol choice here. Any
     positive/negative shared tokens are removed by the existing alignment code.
+
+    ``budget_unit='attempts'`` finishes after ``max_attempts`` committed image
+    generations, including skipped responses; ``max_updates`` is not its goal.
+    Recoverable atomic-decomposition failures also consume one such generation
+    and are recorded without visual labels. The default update-budget protocol
+    remains unchanged. Optional attempt snapshots limit work lost to a crash.
     """
     import torch
     for key, value in (("max_updates", max_updates), ("max_attempts", max_attempts),
@@ -254,6 +261,11 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             raise ValueError(f"Invalid {key}")
     if not 0 < top_p <= 1:
         raise ValueError("top_p must be in (0,1]")
+    if budget_unit not in ("updates", "attempts"):
+        raise ValueError("budget_unit must be updates or attempts")
+    if checkpoint_every_attempts is not None and (
+            type(checkpoint_every_attempts) is not int or checkpoint_every_attempts < 1):
+        raise ValueError("checkpoint_every_attempts must be a positive integer or None")
     optimizer_settings = _optimizer_settings(optimizer_name, lr, optimizer_betas, optimizer_eps, weight_decay)
     protocol = OPTIMIZER_PROTOCOL if optimizer_settings is not None else PROTOCOL
     initial = _initial_checkpoint(init_checkpoint) if init_checkpoint else None
@@ -273,6 +285,11 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         settings.update(optimizer=optimizer_settings, audit_forward_mode="grad_enabled_before_and_after")
     if initial is not None:
         settings["initial_checkpoint"] = initial
+    if budget_unit == "attempts":
+        settings.update(budget_unit="attempts", target_attempts=max_attempts,
+                        recoverable_decomposition_failure="committed_skip_without_labels")
+    if checkpoint_every_attempts is not None:
+        settings["checkpoint_every_attempts"] = checkpoint_every_attempts
     signature = backend_signature(backend, config)
     plan = {"schema": protocol, "records_sha256": _digest(records),
             "image_count": len(records), "settings": settings, "signature": signature,
@@ -328,9 +345,11 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     artifacts.mkdir(parents=True, exist_ok=False)
     steps_path = root / "steps.jsonl"
     steps_path.write_bytes(history)
+    feedback_status_counts = Counter(json.loads(line).get("feedback_status", "unknown")
+                                     for line in history.splitlines()) if budget_unit == "attempts" else Counter()
     manifest = {"status": "running", "started_utc": _now(), "updated_utc": _now(),
         "protocol": protocol, "plan_sha256": plan_hash, "settings": settings,
-        "target_updates": max_updates, "max_attempts": max_attempts,
+        "target_updates": max_updates if budget_unit == "updates" else None, "max_attempts": max_attempts,
         "checkpoint_every": checkpoint_every, "checkpoint_step_unit": "successful_updates",
         "image_count": len(records), "counts": dict(counts), "reasons": dict(reasons),
         "resume_from": str(checkpoint) if checkpoint else None, "session": session,
@@ -338,6 +357,11 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         "optimizer_state": ("sealed AdamW moments and step count; projected/capped actual update"
                             if optimizer is not None else "none: manual SGD without momentum or scheduler"),
         "provenance": provenance()}
+    if budget_unit == "attempts":
+        manifest.update(budget_unit="attempts", target_attempts=max_attempts,
+                        feedback_status_counts=dict(feedback_status_counts))
+    if checkpoint_every_attempts is not None:
+        manifest["checkpoint_every_attempts"] = checkpoint_every_attempts
     write_json(root / "manifest.json", manifest)
 
     def state():
@@ -345,11 +369,16 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                    "counts": dict(counts), "reasons": dict(reasons), "session": session}
         if optimizer_settings is not None:
             payload["optimizer"] = optimizer_settings
+        if budget_unit == "attempts":
+            payload.update(budget_unit="attempts", target_attempts=max_attempts,
+                           feedback_status_counts=dict(feedback_status_counts))
         return payload
 
     def status(stage, **extra):
         manifest.update(status="running", stage=stage, updated_utc=_now(),
                         counts=dict(counts), reasons=dict(reasons), **extra)
+        if budget_unit == "attempts":
+            manifest["feedback_status_counts"] = dict(feedback_status_counts)
         write_json(root / "manifest.json", manifest)
 
     if rng_state is not None:
@@ -368,7 +397,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     cached_epoch, order = None, None
     try:
         with steps_path.open("a", encoding="utf-8", newline="\n") as log:
-            while counts["updated"] < max_updates and counts["attempted"] < max_attempts:
+            while counts["attempted"] < max_attempts and (
+                    budget_unit == "attempts" or counts["updated"] < max_updates):
                 epoch, offset = divmod(counts["attempted"], len(records))
                 if epoch != cached_epoch:
                     order, cached_epoch = image_order(len(records), seed, epoch), epoch
@@ -391,21 +421,46 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                 generation_seconds = time.perf_counter() - started
                 status("faithscore_feedback")
                 feedback_started = time.perf_counter()
-                feedback = validate_record(feedback_fn(generated))
-                if any(feedback[k] != generated[k] for k in ("id", "image", "question", "response", "response_ids")):
+                feedback_error = None
+                try:
+                    feedback = validate_record(feedback_fn(generated))
+                except RuntimeError as exc:
+                    # A response was already generated. Exhausted text-parser
+                    # retries must not make an attempt-budget run loop forever
+                    # over the same image. Authentication/configuration errors
+                    # and verifier/infrastructure failures remain fatal.
+                    if budget_unit != "attempts" or str(exc) != "atomic decomposition failed after bounded retries":
+                        raise
+                    feedback = None
+                    feedback_error = {"type": type(exc).__name__, "message": str(exc)}
+                if feedback is not None and any(feedback[k] != generated[k] for k in ("id", "image", "question", "response", "response_ids")):
                     raise ValueError("Feedback changed the sampled response or token IDs")
                 feedback_seconds = time.perf_counter() - feedback_started
-                write_json(path, {"attempt": attempt, "actor_update": counts["updated"],
-                                 "feedback": feedback, "stage": "verified"})
+                if feedback is None:
+                    write_json(path, {"attempt": attempt, "actor_update": counts["updated"],
+                                     "generated": generated, "stage": "feedback_failed", "error": feedback_error})
+                else:
+                    write_json(path, {"attempt": attempt, "actor_update": counts["updated"],
+                                     "feedback": feedback, "stage": "verified"})
                 status("token_alignment_and_update")
-                labels = Counter(c["label"] for c in feedback["claims"])
+                labels = Counter(c["label"] for c in feedback["claims"]) if feedback is not None else Counter()
                 row = {"attempt": attempt, "epoch": epoch, "record_index": index,
                     "record_id": source["id"], "actor_update": counts["updated"], "lr": lr,
                     "positive_claims": labels["+"], "negative_claims": labels["-"],
                     "uncertain_claims": labels["?"], "generation_seconds": generation_seconds,
                     "feedback_seconds": feedback_seconds,
                     "artifact": str(path.relative_to(root))}
-                if not labels["-"]:
+                if budget_unit == "attempts":
+                    feedback_status = ("feedback_failed" if feedback_error is not None else
+                        "no_verifiable_claims" if not feedback["claims"] else
+                        "has_negative_claims" if labels["-"] else
+                        "all_claims_supported" if labels["+"] == len(feedback["claims"]) else
+                        "unresolved_without_negative")
+                    row["feedback_status"] = feedback_status
+                    feedback_status_counts[feedback_status] += 1
+                if feedback_error is not None:
+                    row.update(skipped=True, reason="feedback_failed", feedback_error=feedback_error)
+                elif not labels["-"]:
                     row.update(skipped=True, reason="no_negative_claims")
                 else:
                     try:
@@ -445,10 +500,14 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                 metrics.record(row, record_index=index)
                 write_json(root / "training_metrics_summary.json", metrics.summary())
                 status("attempt_committed")
-                if not row["skipped"] and counts["updated"] % checkpoint_every == 0:
+                update_checkpoint_due = not row["skipped"] and counts["updated"] % checkpoint_every == 0
+                attempt_checkpoint_due = (checkpoint_every_attempts is not None
+                                          and counts["attempted"] % checkpoint_every_attempts == 0)
+                if update_checkpoint_due or attempt_checkpoint_due:
                     status("checkpoint")
+                    suffix = "" if update_checkpoint_due else f"-attempt-{counts['attempted']:08d}"
                     checkpoint = _save_checkpoint(backend, root,
-                        f"checkpoint-{counts['updated']:06d}", steps_path, state(), optimizer)
+                        f"checkpoint-{counts['updated']:06d}{suffix}", steps_path, state(), optimizer)
                 if counts["attempted"] % log_every == 0:
                     print(json.dumps({"attempt": attempt, "updated": counts["updated"],
                         "skipped": counts["skipped"], "reason": row["reason"],
@@ -458,7 +517,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         if latest["counts"] != dict(counts):
             checkpoint = _save_checkpoint(backend, root,
                 f"checkpoint-{counts['updated']:06d}-attempt-{counts['attempted']:08d}", steps_path, state(), optimizer)
-        complete = counts["updated"] >= max_updates
+        complete = (counts["attempted"] >= max_attempts if budget_unit == "attempts"
+                    else counts["updated"] >= max_updates)
         manifest.update(status="completed" if complete else "target_not_reached", stage="finished",
             counts=dict(counts), reasons=dict(reasons), finished_utc=_now(),
             final_checkpoint=str(checkpoint), updated_utc=_now())
