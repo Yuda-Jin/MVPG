@@ -4,6 +4,8 @@
 
 完整方法边界、JSONL 格式、五种更新对照和运行命令见 [声明级视觉反馈说明](mvpg_run/claim_feedback/README.md)。
 
+历次已完成评测统一记录在根目录的 [实验评估结果总表](EXPERIMENT_RESULTS.md)，包括参考论文的10项指标、训练预算、实际更新次数及生成长度。原始数值和来源索引保存在受Git管理的 `docs/experiment_results.json`；原始回答、裁判记录和检查点仍留在 `output/`。当前表格维护方式见 [续训与实验对照说明](docs/training_resume_and_comparison.md#实验对照表)。
+
 7B/13B 的真实训练、检查点回读及显存诊断已通过，具体输入边界、数值限制和复现路径见 [云端训练调试报告](docs/server_training_report.md)。7B 的100步与5000步全套评测已完成，结果见 [5000步评测报告](docs/sa1b_5000step_evaluation_report.md)；当前结果呈混合变化，尚无同协议未训练底模对照。
 
 ## 目录与入口

@@ -1,0 +1,107 @@
+# 项目实验结果
+
+本表仅收录本项目已完成的本地实验评估，保留历次结果；不混入参考论文原报，也不收录仅完成训练的记录。
+
+## 幻觉指标
+
+### COCO：FaithScore实验
+
+本组按各自评测协议展示；跨组的数据、反馈和评测范围不同，不能直接归因于训练方法。
+
+| 实验 | Object CHAIRs↓ (%) | Object CHAIRi↓ (%) | MMHal Score↑ | MMHal Hal↓ (%) | AMBER CHAIR↓ (%) | AMBER Cover↑ (%) | AMBER Hal↓ (%) | AMBER Cog↓ (%) | POPE adv Acc↑ (%) | POPE adv Precision↑ (%) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| C00 · 原始7B | 49.33 | 25.81 | 2.365 | 59.38 | 7.70 | 52.00 | 34.70 | 4.20 | 85.03 | 90.27 |
+| C01 · 初版NLL 500步 | 48.00 | 25.41 | 2.479 | 57.29 | 7.70 | 51.80 | 34.60 | 4.20 | 84.97 | 90.25 |
+| C02 · 初版NLL 1000步 | 49.67 | 26.07 | 2.302 | 61.46 | 7.60 | 51.60 | 34.30 | 4.00 | 85.00 | 90.26 |
+| C03 · AdamW NLL 500步 | 23.67 | 11.53 | 2.750 | 47.92 | 3.60 | 48.40 | 17.80 | 1.40 | 84.83 | 90.04 |
+| C04 · 确定命题NLL | 22.33 | 10.99 | 2.594 | 48.96 | 3.30 | 46.10 | 13.30 | 1.00 | 84.60 | 90.67 |
+| C05 · 混合回答正token KL | 34.00 | 16.69 | 2.573 | 54.17 | 4.90 | 50.40 | 23.20 | 1.90 | 84.80 | 91.23 |
+| C06 · 回答分流NLL/KL | 21.67 | 10.34 | 2.698 | 47.92 | 3.40 | 48.20 | 15.40 | 1.20 | 84.87 | 90.48 |
+
+### SA1B：早期反馈方案
+
+本组按各自评测协议展示；跨组的数据、反馈和评测范围不同，不能直接归因于训练方法。
+
+| 实验 | Object CHAIRs↓ (%) | Object CHAIRi↓ (%) | MMHal Score↑ | MMHal Hal↓ (%) | AMBER CHAIR↓ (%) | AMBER Cover↑ (%) | AMBER Hal↓ (%) | AMBER Cog↓ (%) | POPE adv Acc↑ (%) | POPE adv Precision↑ (%) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| S01 · SA1B 100步 | 47.33 | 25.83 | 2.427 | 57.29 | 7.70 | 51.40 | 33.80 | 4.20 | 85.07 | 90.46 |
+| S02 · SA1B 5000步 | 53.33 | 27.39 | 2.333 | 59.38 | 8.40 | 52.60 | 38.50 | 4.50 | 85.10 | 89.80 |
+
+## 训练设置与实际更新
+
+“总更新”是成功更新参数的次数。只有明确记录的路由计数才填入纠错与KL列，不能把总更新都算成纠错。推理次数与有效更新次数分开记录。
+
+| 实验 | 底模 | 裁判 | 训练设置 | 图片推理 | 总更新 | 纠错更新 | KL保留更新 | 跳过 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| C00 · 原始7B | LLaVA-v1.5-7B | deepseek-flash | 原始LLaVA-v1.5-7B，零作用LoRA，未训练。 | — | 0 | — | — | — |
+| C01 · 初版NLL 500步 | LLaVA-v1.5-7B | deepseek-flash | COCO 5000张图片池；冻结FaithScore 13B；手工无动量SGD，lr=0.001，更新范数上限=0.001；正负NLL与调制。 | 711 | 500 | — | — | 211 |
+| C02 · 初版NLL 1000步 | LLaVA-v1.5-7B | deepseek-flash | COCO 5000张图片池；冻结FaithScore 13B；手工无动量SGD，lr=0.001，更新范数上限=0.001；正负NLL与调制。 | 1454 | 1000 | — | — | 454 |
+| C03 · AdamW NLL 500步 | LLaVA-v1.5-7B | deepseek-flash | 同一原始零步LoRA起点；AdamW，lr=0.002，更新范数上限=0.01；正负NLL与调制；全正回答跳过。 | 1033 | 500 | — | — | 533 |
+| C04 · 确定命题NLL | LLaVA-v1.5-7B | deepseek-flash | 1000次图片推理；不确定候选按确定命题核验；正负NLL与调制；全正回答跳过；AdamW lr=0.002，更新范数上限=0.01。 | 1000 | 471 | 471 | 0 | 529 |
+| C05 · 混合回答正token KL | LLaVA-v1.5-7B | deepseek-flash | 1000次图片推理；含负声明回答采用正token KL+负token NLL上升与调制；KL(冻结原模型\|\|学生)，系数=1；全正回答跳过；AdamW lr=0.002，上限=0.01。 | 1000 | 713 | 713 | 0 | 287 |
+| C06 · 回答分流NLL/KL | LLaVA-v1.5-7B | deepseek-flash | 1000次图片推理；含负声明用正负NLL与调制；全正回答用KL(冻结原模型\|\|学生)，系数=0.1，KL实际更新上限=0.001；纠错AdamW lr=0.002，上限=0.01。 | 1000 | 943 | 547 | 396 | 57 |
+| S01 · SA1B 100步 | llava-v1.5-7b | deepseek-flash | SA1B；正负NLL与梯度调制；lr=0.001，更新范数上限=0.001；100次有效更新。 | 109 | 100 | — | — | 9 |
+| S02 · SA1B 5000步 | llava-v1.5-7b | deepseek-flash | SA1B；正负NLL与梯度调制；lr=0.001，更新范数上限=0.001；5000次有效更新。 | 5378 | 5000 | — | — | 378 |
+
+## 回答长度
+
+以下为各评测集回答的平均单词数；缺失值用“—”表示，长度并非正确性或覆盖率的替代指标。
+
+| 实验 | AMBER 平均单词数 | MMHal 平均单词数 | Object 平均单词数 |
+| --- | --- | --- | --- |
+| C00 · 原始7B | 76.13 | 25.26 | 100.27 |
+| C01 · 初版NLL 500步 | 76.19 | 26.01 | 101.01 |
+| C02 · 初版NLL 1000步 | 75.94 | 25.38 | 100.89 |
+| C03 · AdamW NLL 500步 | 50.41 | 18.36 | 87.68 |
+| C04 · 确定命题NLL | 36.61 | 17.05 | 82.13 |
+| C05 · 混合回答正token KL | 73.98 | 25.35 | 98.02 |
+| C06 · 回答分流NLL/KL | 47.07 | 18.25 | 86.97 |
+| S01 · SA1B 100步 | — | — | — |
+| S02 · SA1B 5000步 | — | — | — |
+
+## 比较口径
+
+- 仅展示参考论文使用的10项指标。POPE与MMHal幻觉率在原始数据中为0到1的比例，表中乘100；AMBER与Object已是百分数。真实零值正常显示，缺失值显示“—”。
+- 裁判模型以各行记录为准。本批历史结果采用DeepSeek-flash替代GPT，不能直接当作官方GPT分数比较。Object字段中的历史“gpt”命名表示裁判抽取流程，实际裁判仍以记录为准；不使用本地规则提取分数代替。
+- COCO与SA1B实验训练数据和反馈方案不同，评测范围以各条协议为准；相同图片推理预算也不等于相同有效更新或纠错预算。
+- 幻觉下降应结合Cover、回答长度和保留能力分析；同一训练轨迹的多个检查点不视为独立重复实验。
+
+## 结果来源与核验
+
+完整方法、云端路径、64位SHA256、评测协议、计数与原始长度统计保存在[版本化结果数据](docs/experiment_results.json)。下表的校验值仅展示SHA256前12位，不能代替完整哈希核验。
+
+| 实验 | 完整ID | 原始结果文件 | 检查点目录名 | 结果SHA256前12位 |
+| --- | --- | --- | --- | --- |
+| C00 · 原始7B | `faithscore_coco7b_online_retention_step0_20261104` | [打开结果文件](<output/faithscore_retention_20261104/results.json>) | checkpoint-000000 | ef173b62a7f1 |
+| C01 · 初版NLL 500步 | `faithscore_coco7b_online_retention_step500_20261104` | [打开结果文件](<output/faithscore_retention_20261104/results.json>) | checkpoint-000500 | ef173b62a7f1 |
+| C02 · 初版NLL 1000步 | `faithscore_coco7b_online_retention_step1000_20261104` | [打开结果文件](<output/faithscore_retention_20261104/results.json>) | checkpoint-001000 | ef173b62a7f1 |
+| C03 · AdamW NLL 500步 | `faithscore_coco7b_adamw_lr002_cap01_stopped_step500_20261105` | [打开结果文件](<output/faithscore_adamw_setup_20261104/evaluation_stopped_latest/results.json>) | checkpoint-000500 | 2f976f977885 |
+| C04 · 确定命题NLL | `faithscore_canonical_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/faithscore_canonical_setup_20261105/evaluation/results.json>) | checkpoint-000471-attempt-00001000 | c76ec65f92c6 |
+| C05 · 混合回答正token KL | `faithscore_positivekl_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/faithscore_positivekl_setup_20261105/evaluation/results.json>) | checkpoint-000713-attempt-00001000 | 7aa280d65d04 |
+| C06 · 回答分流NLL/KL | `faithscore_routedkl_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/faithscore_routedkl_setup_20261105/evaluation/results.json>) | checkpoint-000943-attempt-00001000 | 1d36a9bd55b9 |
+| S01 · SA1B 100步 | `sa1b7b_modulated_100step_seed42_deepseekflash` | [打开结果文件](<output/remote_sa1b_100step_20261102/evaluation_artifacts/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json>) | — | 37b6e5179b35 |
+| S02 · SA1B 5000步 | `sa1b7b_modulated_5000step_seed42_deepseekflash` | [打开结果文件](<output/benchmark_results/llava7b_step5000/details/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json>) | — | 68ad170439e8 |
+
+- C00 · 原始7B：保留一次基线记录；后续实验引用该历史基线，不冒充每轮重新评估。
+- C01 · 初版NLL 500步：初版训练的第500次有效更新检查点；不确定候选尚未统一转为确定命题核验。
+- C02 · 初版NLL 1000步：与C01为同一训练轨迹的不同检查点，不是独立重复实验。
+- C03 · AdamW NLL 500步：提前停止后评估已封存的500步检查点；不能把停训时849次总更新算到这个检查点。
+- C04 · 确定命题NLL：471次纠错更新；与C05/C06匹配图片推理预算、图片池、核心纠错超参数和评测口径。
+- C05 · 混合回答正token KL：713次含负回答更新；KL替换正token NLL，不是额外叠加NLL。
+- C06 · 回答分流NLL/KL：943次总更新=547次纠错+396次KL保留；两分支共享参数和AdamW状态。
+- S01 · SA1B 100步：早期反馈与训练数据均不同于COCO/FaithScore；MMHal采用96条原始review重算的精确值。
+- S02 · SA1B 5000步：早期反馈与训练数据均不同于COCO/FaithScore；MMHal采用96条原始review重算的精确值。
+
+## 更新方式
+
+评估完成并注册后会自动同步。手动导入已完成结果：
+
+```text
+python run/experiment_results.py --registry output/experiment_comparison/registry.json
+```
+
+仅根据已保存数据重新生成本表（不要求缓存目录存在）：
+
+```text
+python run/experiment_results.py
+```

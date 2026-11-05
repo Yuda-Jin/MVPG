@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 from run.evaluate_checkpoint import checkpoint_info, read, require, run_lock, sha, write
+from run.register_retention_results import register_retention_results
 from run.summarize_eval_results import parse_log, validate_artifact
 
 BENCHMARKS = ("qa", "mmhal", "pope", "amber", "object")
@@ -429,6 +430,10 @@ class Evaluation:
         completed = sum(record["status"] == "completed" for record in self.state["stages"].values())
         self.state["status"] = "completed" if completed == expected else "incomplete"
         self.save()
+        if self.state["status"] == "completed":
+            registered = register_retention_results(self.root / "results.json",
+                output_dir=REPO / "output/experiment_comparison")
+            print(f"Registered {len(registered)} complete checkpoint results", flush=True)
         return 0 if self.state["status"] == "completed" else 1
 
 

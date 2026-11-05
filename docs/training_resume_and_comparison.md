@@ -66,10 +66,32 @@ python -m mvpg_run.claim_feedback train \
 
 ## 实验对照表
 
+项目内持续维护的入口为根目录 [EXPERIMENT_RESULTS.md](../EXPERIMENT_RESULTS.md)。
+该表只收录已经完成的本项目评测，按训练数据及评测口径分组；主表仅展示参考论文的10项指标，
+另外记录训练设置、图片推理次数、总更新与纠错/KL更新次数，以及回答长度。
+原始精度数值、评测路径和来源哈希位于受Git管理的 `docs/experiment_results.json`，
+中文短名称和说明维护在 `docs/experiment_result_labels.json`。原始回答和大型缓存仍由Git忽略。
+
+默认的 `output/experiment_comparison` 登记成功后会自动刷新根目录总表。
+`run/evaluate_retention.py` 完成全部评测后也会自动登记，各检查点分别记录；
+不完整评测和仅训练的记录不会作为新成绩加入根表，已有历史记录不会因一次局部导入而消失。
+更换模型、裁判、检查点或评分结果时使用新实验ID，避免覆盖已有完整结果。
+
+手动同步或重新生成总表：
+
+```bash
+python run/experiment_results.py --registry output/experiment_comparison/registry.json
+python run/experiment_results.py
+```
+
+跨机器同步时，把云端最新 `registry.json` 下载到本地同名目录后运行第一条命令，
+或同步生成的 `docs/experiment_results.json` 与 `EXPERIMENT_RESULTS.md`。
+工具不会自动连接服务器。生成表及精简数据受Git管理，`output/` 中缓存、原始回答和权重仍保持忽略。
+
 `output/experiment_comparison/comparison.md` 是人读表格，`registry.json` 保存完整数值和来源。
 论文固定数据位于受Git管理的 `run/reference_results/opa_dpo.json`，而输出表由程序维护。
 
-表格已纳入所给PDF Table 2的18行、7B/13B及Qwen分组，以及本次7B/100步实测。
+输出目录的对照表还保留所给PDF Table 2的18行、7B/13B及Qwen分组；根目录总表专门记录本项目实测。
 未报告的F1、qa90或AMBER判别指标留空；不会补0或推算。论文原报与本项目实测分组，
 保留论文引用/作者复测标记及裁判差异，不据此直接计算效果提升。
 

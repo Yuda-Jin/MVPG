@@ -21,6 +21,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 SCHEMA_VERSION = 1
 DEFAULT_REFERENCE = Path(__file__).resolve().parent / "reference_results/opa_dpo.json"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_OUTPUT = PROJECT_ROOT / "output/experiment_comparison"
 GENERATIVE_COLUMNS = (
     ("object_hal_chairs", "ObjectHal CHAIRs↓"),
     ("object_hal_chairi", "ObjectHal CHAIRi↓"),
@@ -396,7 +398,7 @@ def render_markdown(registry):
                 elif protocol.get("training_pool_records") is not None:
                     budget = f"回答池 {protocol['training_pool_records']}"
                 status = "论文原报" if kind == "paper_reported" else {
-                    "complete": "已完成", "training_running": "训练中·未评测",
+                    "complete": "已完成", "completed": "已完成", "training_running": "训练中·未评测",
                     "trained_not_evaluated": "训练完成·未评测", "failed": "训练失败·未评测",
                 }.get(row["status"], "未完成")
                 values = [row["_table_label"], budget, protocol.get("training_feedback_reported"), row.get("steps"), status]
@@ -427,7 +429,7 @@ def render_markdown(registry):
 
 
 def update_registry(output_dir, incoming=None, *, reference_file=DEFAULT_REFERENCE,
-                    allow_incomplete_update=False):
+                    allow_incomplete_update=False, project_root=None):
     directory = Path(output_dir)
     with registry_lock(directory):
         path = directory / "registry.json"
@@ -453,6 +455,14 @@ def update_registry(output_dir, incoming=None, *, reference_file=DEFAULT_REFEREN
         registry["updated_utc"] = datetime.now(timezone.utc).isoformat()
         atomic_text(path, json.dumps(registry, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
         atomic_text(directory / "comparison.md", render_markdown(registry))
+        # Custom/test registries stay isolated unless their caller explicitly
+        # supplies a project root. Serialize the root-table sync with this write.
+        if project_root is not None or directory.resolve() == DEFAULT_OUTPUT.resolve():
+            if __package__:
+                from .experiment_results import sync_project_results
+            else:  # python run/compare_experiments.py
+                from experiment_results import sync_project_results
+            sync_project_results(registry, Path(project_root) if project_root is not None else PROJECT_ROOT)
     return registry
 
 
