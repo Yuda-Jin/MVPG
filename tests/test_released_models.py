@@ -3,7 +3,25 @@ from pathlib import Path
 
 import pytest
 
-from mvpg_run.released_models import compatible_lora_attributes,normalize_non_lora_keys,verify_artifact,validate_spec
+from mvpg_run.released_models import compatible_lora_attributes,language_lora_targets,language_only_release,normalize_non_lora_keys,verify_artifact,validate_spec
+
+
+def test_language_only_targets_exclude_loaded_clip_and_projector():
+    modules=['model.layers.0.self_attn.q_proj','model.layers.1.self_attn.q_proj',
+             'model.vision_tower.vision_model.q_proj','model.mm_projector.q_proj',
+             'model.vision_resampler.q_proj','model.layers.0.self_attn.k_proj']
+    assert language_lora_targets(modules,{'q_proj'})==set(modules[:2])
+    assert language_lora_targets(modules,r'.*\.q_proj')==set(modules[:2])
+    with pytest.raises(ValueError,match='no language'):
+        language_lora_targets(modules,{'missing'})
+
+
+def test_scope_is_release_specific_and_keeps_opa_vision_lora():
+    def spec(repo,backend='llava15'):return {'backend':backend,'release':{'repo_id':repo}}
+    assert language_only_release(spec('pritamqu/halva7b-lora'))
+    assert language_only_release(spec('psp-dada/LLaVA-v1.5-13B-SENTINEL'))
+    assert not language_only_release(spec('zhyang2226/opadpo-lora_llava-v1.5-7b'))
+    assert not language_only_release(spec('psp-dada/Qwen2.5-VL-7B-Instruct-SENTINEL','qwen25vl'))
 
 
 def test_only_disabled_new_peft_features_are_translated():

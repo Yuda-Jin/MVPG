@@ -17,6 +17,8 @@ QA90、MMHal96、POPE adversarial3000、AMBER生成1004、ObjectHal300；11个�
 
 每个公开模型固定Hub revision，下载时校验LFS SHA256或小文件Git blob ID；进入加载前再记录全部文件SHA256。LLaVA先装载CLIP再加载OPA-DPO视觉LoRA；HALVA/SENTINEL的附加非LoRA参数必须加载。RLAIF-V整模在视觉塔构建后重新加载完整分片，避免延迟初始化漏掉其视觉权重。张量键、形状或覆盖不符即失败，不能静默测成原模型。
 
+HALVA/SENTINEL的LLaVA适配器采用语言模块的完整路径，显式排除`vision_tower / vision_resampler / mm_projector`，并继续要求所有适配器张量精确匹配。这样与作者在延迟加载CLIP前接入适配器的实现一致；OPA-DPO保留其原配置中的视觉适配器目标。加载审计保存原始目标与实际目标，不能用放宽缺失键检查替代正确的模块映射。HALVA加载顺序见[固定版本的官方实现](https://github.com/pritamqu/HALVA/blob/059b086f7b4d3d5af436f043d5c9eb9cc627c3e0/llava/model/builder.py)。
+
 SENTINEL的LLaVA配置由较新版PEFT导出。旧环境仅对明确未启用的六个字段做兼容转换，并在加载审计中记录；不修改下载的配置或参数字节，遇到启用的新功能或未知字段立即失败。首次预检修复后，未完成的首个评测已归档并重新启动，避免运行代码与协议指纹不一致。
 
 Qwen使用独立环境`/root/autodl-tmp/envs/mvpg-qwen-release`，固定Transformers4.51.3、PEFT0.15.2、Accelerate1.6.0，并复用现有PyTorch；不升级原训练环境。所有新缓存及日志放数据盘。

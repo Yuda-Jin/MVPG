@@ -187,7 +187,26 @@ def load_lora_config(root):
     return LoraConfig(**compatible), translated
 
 
-def attach_adapter(model, root):
+def language_lora_targets(module_names, target_modules):
+    """Mirror LLaVA's language-only linear-module selection after CLIP exists."""
+    if isinstance(target_modules, str):
+        matches = lambda name: re.fullmatch(target_modules, name) is not None
+    else:
+        matches = lambda name: any(name == key or name.endswith('.' + key) for key in target_modules)
+    selected = {name for name in module_names if matches(name) and not any(
+        keyword in name for keyword in ('vision_tower', 'vision_resampler', 'mm_projector'))}
+    if not selected:
+        raise ValueError('Published language-only LoRA targets matched no language modules')
+    return selected
+
+
+def language_only_release(spec):
+    repo = (spec.get('release') or {}).get('repo_id', '').lower()
+    return spec['backend'] == 'llava15' and (
+        repo.startswith('pritamqu/halva') or repo.startswith('psp-dada/llava-v1.5-'))
+
+
+def attach_adapter(model, root, *, language_only=False):
     """Attach through PEFT with exact public-vs-constructed adapter coverage."""
     from peft import get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
     config_file = root / "adapter_config.json"
@@ -199,6 +218,10 @@ def attach_adapter(model, root):
     config, translated = load_lora_config(root)
     if str(config.peft_type).split(".")[-1] != "LORA":
         raise ValueError("Only audited LoRA release parameters are supported")
+    original_targets = sorted(config.target_modules) if not isinstance(config.target_modules, str) else config.target_modules
+    if language_only:
+        config.target_modules = language_lora_targets(
+            (name for name, _ in model.named_modules()), config.target_modules)
     config.inference_mode = True
     model = get_peft_model(model, config)
     state = load_tensor_file(files[0])
@@ -209,6 +232,8 @@ def attach_adapter(model, root):
         raise ValueError("PEFT did not consume every published LoRA tensor")
     return model, {"file": files[0].name, "tensor_count": len(state),
                    "rank": config.r, "target_modules": sorted(config.target_modules),
+                   "published_target_modules": original_targets,
+                   "target_scope": "language_only" if language_only else "published_config",
                    "disabled_config_compatibility": translated}
 
 
@@ -297,7 +322,8 @@ def load_released_model(spec, *, device="cuda"):
                     if "non_lora_trainables.bin" not in release_audit["files"]:
                         raise ValueError("Non-LoRA file exists but is not in the verified manifest")
                     audit["non_lora_load"] = apply_non_lora(model, non_lora)
-                model, audit["adapter_load"] = attach_adapter(model, release)
+                model, audit["adapter_load"] = attach_adapter(model, release,
+                    language_only=language_only_release(spec))
     else:
         if release is not None and spec["release"]["format"] != "lora":
             raise ValueError("Only base and audited SENTINEL LoRA are supported for Qwen2.5-VL")
