@@ -301,7 +301,41 @@
       "label": "C07 · 分流续训至5000次",
       "group": "COCO：FaithScore实验",
       "training_summary": "从C06的1000次推理/943次更新检查点恢复权重、AdamW状态和随机状态，继续到累计5000次推理；保持lr=0.002、纠错上限=0.01、KL系数=0.1与KL上限=0.001。",
-      "notes": "每100次推理统计仅覆盖新增1001—5000次，共40个窗口；不回溯前1000次。5000次累计推理不是5000次纠错，最终以实际纠错/KL更新计数为准。"
+      "notes": "从C06继续至累计5000次推理；新增4000次=807次纠错+2668次KL+525次跳过；累计4418次总更新=1354次纠错+3064次KL。百次窗口仅统计1001—5000次。",
+      "local_results": "output/faithscore_routedkl_continuation_setup_20261106/evaluation/results.json",
+      "local_results_sha256": "4dc24b3c207fd69562fadcb472550a44b8ca297a83f2fb564321fb9d46790f0a",
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 64.95555555555555,
+          "mean_characters": 377.8777777777778,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 23.46875,
+          "mean_characters": 129.13541666666666,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.4286666666666665,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 59.050796812749006,
+          "mean_characters": 334.3247011952191,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 88.78333333333333,
+          "mean_characters": 514.4833333333333,
+          "empty_answers": 0
+        }
+      }
     }
   }
 }

@@ -17,6 +17,7 @@
 | C04 · 确定命题NLL | 22.33 | 10.99 | 2.594 | 48.96 | 3.30 | 46.10 | 13.30 | 1.00 | 84.60 | 90.67 |
 | C05 · 混合回答正token KL | 34.00 | 16.69 | 2.573 | 54.17 | 4.90 | 50.40 | 23.20 | 1.90 | 84.80 | 91.23 |
 | C06 · 回答分流NLL/KL | 21.67 | 10.34 | 2.698 | 47.92 | 3.40 | 48.20 | 15.40 | 1.20 | 84.87 | 90.48 |
+| C07 · 分流续训至5000次 | 11.00 | 5.96 | 2.677 | 46.88 | 2.50 | 44.00 | 11.50 | 0.80 | 84.87 | 90.67 |
 
 ### SA1B：早期反馈方案
 
@@ -40,6 +41,7 @@
 | C04 · 确定命题NLL | LLaVA-v1.5-7B | deepseek-flash | 1000次图片推理；不确定候选按确定命题核验；正负NLL与调制；全正回答跳过；AdamW lr=0.002，更新范数上限=0.01。 | 1000 | 471 | 471 | 0 | 529 |
 | C05 · 混合回答正token KL | LLaVA-v1.5-7B | deepseek-flash | 1000次图片推理；含负声明回答采用正token KL+负token NLL上升与调制；KL(冻结原模型\|\|学生)，系数=1；全正回答跳过；AdamW lr=0.002，上限=0.01。 | 1000 | 713 | 713 | 0 | 287 |
 | C06 · 回答分流NLL/KL | LLaVA-v1.5-7B | deepseek-flash | 1000次图片推理；含负声明用正负NLL与调制；全正回答用KL(冻结原模型\|\|学生)，系数=0.1，KL实际更新上限=0.001；纠错AdamW lr=0.002，上限=0.01。 | 1000 | 943 | 547 | 396 | 57 |
+| C07 · 分流续训至5000次 | LLaVA-v1.5-7B | deepseek-flash | 从C06的1000次推理/943次更新检查点恢复权重、AdamW状态和随机状态，继续到累计5000次推理；保持lr=0.002、纠错上限=0.01、KL系数=0.1与KL上限=0.001。 | 5000 | 4418 | 1354 | 3064 | 582 |
 | S01 · SA1B 100步 | llava-v1.5-7b | deepseek-flash | SA1B；正负NLL与梯度调制；lr=0.001，更新范数上限=0.001；100次有效更新。 | 109 | 100 | — | — | 9 |
 | S02 · SA1B 5000步 | llava-v1.5-7b | deepseek-flash | SA1B；正负NLL与梯度调制；lr=0.001，更新范数上限=0.001；5000次有效更新。 | 5378 | 5000 | — | — | 378 |
 
@@ -56,6 +58,7 @@
 | C04 · 确定命题NLL | 36.61 | 17.05 | 82.13 |
 | C05 · 混合回答正token KL | 73.98 | 25.35 | 98.02 |
 | C06 · 回答分流NLL/KL | 47.07 | 18.25 | 86.97 |
+| C07 · 分流续训至5000次 | 59.05 | 23.47 | 88.78 |
 | S01 · SA1B 100步 | — | — | — |
 | S02 · SA1B 5000步 | — | — | — |
 
@@ -79,6 +82,7 @@
 | C04 · 确定命题NLL | `faithscore_canonical_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/faithscore_canonical_setup_20261105/evaluation/results.json>) | checkpoint-000471-attempt-00001000 | c76ec65f92c6 |
 | C05 · 混合回答正token KL | `faithscore_positivekl_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/faithscore_positivekl_setup_20261105/evaluation/results.json>) | checkpoint-000713-attempt-00001000 | 7aa280d65d04 |
 | C06 · 回答分流NLL/KL | `faithscore_routedkl_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/faithscore_routedkl_setup_20261105/evaluation/results.json>) | checkpoint-000943-attempt-00001000 | 1d36a9bd55b9 |
+| C07 · 分流续训至5000次 | `faithscore_routedkl_coco7b_5000attempt_20261106_final_eval` | [打开结果文件](<output/faithscore_routedkl_continuation_setup_20261106/evaluation/results.json>) | checkpoint-004418-attempt-00005000 | 4dc24b3c207f |
 | S01 · SA1B 100步 | `sa1b7b_modulated_100step_seed42_deepseekflash` | [打开结果文件](<output/remote_sa1b_100step_20261102/evaluation_artifacts/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json>) | — | 37b6e5179b35 |
 | S02 · SA1B 5000步 | `sa1b7b_modulated_5000step_seed42_deepseekflash` | [打开结果文件](<output/benchmark_results/llava7b_step5000/details/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json>) | — | 68ad170439e8 |
 
@@ -89,6 +93,7 @@
 - C04 · 确定命题NLL：471次纠错更新；与C05/C06匹配图片推理预算、图片池、核心纠错超参数和评测口径。
 - C05 · 混合回答正token KL：713次含负回答更新；KL替换正token NLL，不是额外叠加NLL。
 - C06 · 回答分流NLL/KL：943次总更新=547次纠错+396次KL保留；两分支共享参数和AdamW状态。
+- C07 · 分流续训至5000次：从C06继续至累计5000次推理；新增4000次=807次纠错+2668次KL+525次跳过；累计4418次总更新=1354次纠错+3064次KL。百次窗口仅统计1001—5000次。
 - S01 · SA1B 100步：早期反馈与训练数据均不同于COCO/FaithScore；MMHal采用96条原始review重算的精确值。
 - S02 · SA1B 5000步：早期反馈与训练数据均不同于COCO/FaithScore；MMHal采用96条原始review重算的精确值。
 

@@ -841,6 +841,417 @@
       }
     },
     {
+      "run_id": "faithscore_routedkl_coco7b_5000attempt_20261106_final_eval",
+      "method": "FaithScore answer-routed NLL correction + clean-answer KL retention / continuation 1000 to 5000 inference attempts",
+      "model": "LLaVA-v1.5-7B",
+      "steps": 4418,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 11.0,
+        "object_hal_chairi": 5.96,
+        "mmhal_avg_score": 2.6770833333333335,
+        "mmhal_hallucination_rate": 0.46875,
+        "amber_chair": 2.5,
+        "amber_cover": 44.0,
+        "amber_hal": 11.5,
+        "amber_cog": 0.8,
+        "pope_adv_accuracy": 0.8486666666666667,
+        "pope_adv_precision": 0.9066874027993779
+      },
+      "protocol": {
+        "evaluation_status": "completed",
+        "directly_comparable_to_paper": false,
+        "scope": {
+          "qa": 90,
+          "mmhal": 96,
+          "pope_adversarial": 3000,
+          "amber_generative": 1004,
+          "object": 300
+        },
+        "data_root": "/root/autodl-tmp/data/eval",
+        "generation": {
+          "temperature": 0.0,
+          "image_aspect_ratio": "pad",
+          "conv_mode": "llava_v1",
+          "precision": "bf16",
+          "caption_max_new_tokens": 1024,
+          "pope_max_new_tokens": 64
+        },
+        "batch_size": 16,
+        "judge": {
+          "model": "deepseek-flash",
+          "endpoint": "https://api.deepseek.com",
+          "thinking": "disabled"
+        },
+        "judge_endpoint": "https://api.deepseek.com",
+        "judge_thinking": "disabled",
+        "sources_sha256": {
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_questions.jsonl": "2a77196696b5602b544244ace9aeac21300513be85b5e53eb2414d00cddbe1c7",
+          "/root/autodl-tmp/data/eval/mmhal/response_template.json": "28ed24e19ffef292597c35f1dad37760b2e0a088b3b40ca3b50f105fc1b951bb",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_adversarial.jsonl": "44bfb0b27f0d438e15164be7fea25addf46d31885be46e15af02fa7ffaa48b60",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/query/query_generative.json": "b7e4c36596126ee36d2c3922638b7fa98743c26efda78fea2315f4425258d087",
+          "/root/MVPG/eval_llava_rlhf_coco/object_hal/obj_halbench_300_with_image.jsonl": "e89c705f3cdebc35b7863878e059c88a97506767b87ad17014d58428ce6547a7",
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_gpt4_answer.jsonl": "5fd1a760483fb54e62a717a406add8a986f3e03a40d037b5d6515828cc90dbc5",
+          "/root/MVPG/eval_llava_rlhf_coco/table/caps_boxes_coco2014_val_80.jsonl": "818d3df2b52784699bbdc129b6bc68e035d78ff8f5093c3e2ce5e0f726549b15",
+          "/root/MVPG/eval_llava_rlhf_coco/table/rule.json": "dd7345a44ce9f7a24e51a30ee030cdab32346f9d08e3359c80545ff1312b1e07",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/annotations.json": "db22a436c4836fbb295e60b4e80d519573077579fb7032f01b193c1bd022b797",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/relation.json": "c4c1491e9bbc3209abc1888c12a1bf8413bdbab8a0d8be04b990a2e7680cf23e",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/safe_words.txt": "f92cf1123f4578a2630832fac3e6ac4de36212ea55859d3bed4fd233723f4043",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/metrics.txt": "2fbe2ee584d10e7ce0a568a4902d3d2296727d45f761bf091dd35c4e4b5bc6ac"
+        },
+        "implementation_sha256": {
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_review.py": "6eaa69df1c2505dd60f827dc4b37ac469c693a30b6566a3743d97fd3b839d318",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_review_bench.py": "d81e9d535b78eb5267edb833969e91e078574393d68ce60340f604c4e47d7bc1",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_pope.py": "04997dfcc78774115ee012f71625b3bb7d992f58ab41a079f29962d99a792eeb",
+          "/root/MVPG/eval_llava_rlhf_coco/model_qa.py": "3e6b1c2ad90f5db22267ea7abe90beb671a357b2e6bb173da929a7f84399ac90",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_ds.py": "08a18e7c1a911eb0b6f77619c22da698d2c7f4847c573a6df68d4c20aee74e56",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_logit.py": "23b56c9bd2e35fefce052c0b3cb9dcb0385dab8094226b8d0fedd3e41084449f",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_science.py": "877a7b93246717b9305b403838acec2b82da9697bce18519882e6eb18543a103",
+          "/root/MVPG/eval_llava_rlhf_coco/qa_baseline_gpt35.py": "f10aee9bce58619a097d3dfb29335b4b437872a4d482f350b614b248622eaca7",
+          "/root/MVPG/eval_llava_rlhf_coco/summarize_eval_pope.py": "81fe0193ccdf3378f3db93de59dd89d52d2dd7f523be201ef9c0cd1f423f24a2",
+          "/root/MVPG/eval_llava_rlhf_coco/summarize_gpt_mmhal.py": "b46b7afae94c8adff2e0220ff5bb55afd4c0e26df172c0d0611651e7eb76fec1",
+          "/root/MVPG/eval_llava_rlhf_coco/summarize_gpt_obj_halbench_review.py": "2c07900159a4a339d5942719a5359c0bfa614dd2ce61c172c83f55954b619621",
+          "/root/MVPG/eval_llava_rlhf_coco/summarize_gpt_review.py": "8771dfa2c7847d11bdf9825d2af058a7f21991fc34b54260b1d740a72bb95344",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_mmhal.py": "8d54109231c030caf71b554c0253c7f40c47f940d094095af83cf01d7e5ee826",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_objectHal.py": "fffbb6d39c9c6a1152ec587317b0149bac145e0d138e63abea6e450462e42376",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_generate.py": "032aae1776a4f3035fb6017966e2a705ed75e71e61fe1bb56e84403deaca2e7a",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_mmhal.py": "8c2a22c8eb6f4632dc0b31eb2cab5f708ce984d8661324a294f85bcd91e18ebd",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_obj_halbench.py": "4ff0367f21fd251afcb3231e648cabdeadf64453d27b07b55b873b8c47b4172b",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_review_visual.py": "52883544a7e378311fa29c805f4b9e3e224a58c2be597bb26b46cffc541e077d",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa.py": "85e006d9d769780b02e40e47bdbcdbd14e7fb7b9a75d90311a484b5c524bfd01",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_eval.py": "d0ee138578533321f3857693c81c39eabbf8aaf2ba4d5add22520decdeb3b944",
+          "/root/MVPG/run/evaluate_retention.py": "8acdb1c3bf8bbf392d9c6a6db1b1aff304c92c9ec7dc21291069855e877c6f65",
+          "/root/MVPG/run/evaluate_checkpoint.py": "ddfce17113836e93395b03b2908ea2c77661fdce9181b44a53c5dcc60547f266",
+          "/root/MVPG/run/summarize_eval_results.py": "540150bfd73602764078092af650bc6e2e2159dc80f345431bf37a92ddd7f57b",
+          "/root/MVPG/mvpg_run/eval_batch.py": "5884e0aa25eed994b3e5efa75fc99b8e593d85b999e66ec1d2b3a927d6ab21da",
+          "/root/MVPG/mvpg_run/llava_inference.py": "c3144963e924e44b94cd48adf79599c19dd5b5058e0022fec08eca1eb01a2457"
+        },
+        "adapter_sha256": {
+          "adapter_config.json": "20362b059b0a839cd799983f6d5a44d989b17084ce5fabf726d912706a0c1e4c",
+          "adapter_model.bin": "52f21edff9ab69f862849f0ca18d46df33d9efc6c157236b328e9727597bcc59"
+        },
+        "model_path": "/root/autodl-tmp/cache/llava-v1.5-7b",
+        "checkpoint_step_unit": "successful_updates",
+        "response_lengths": {
+          "qa": {
+            "count": 90,
+            "mean_words": 64.95555555555555,
+            "mean_characters": 377.8777777777778,
+            "empty_answers": 0
+          },
+          "mmhal": {
+            "count": 96,
+            "mean_words": 23.46875,
+            "mean_characters": 129.13541666666666,
+            "empty_answers": 0
+          },
+          "pope": {
+            "count": 3000,
+            "mean_words": 1.0,
+            "mean_characters": 2.4286666666666665,
+            "empty_answers": 0
+          },
+          "amber": {
+            "count": 1004,
+            "mean_words": 59.050796812749006,
+            "mean_characters": 334.3247011952191,
+            "empty_answers": 0
+          },
+          "object": {
+            "count": 300,
+            "mean_words": 88.78333333333333,
+            "mean_characters": 514.4833333333333,
+            "empty_answers": 0
+          }
+        },
+        "object_hal_scoring": "DeepSeek object extraction",
+        "training_counts": {
+          "attempted": 5000,
+          "updated": 4418,
+          "skipped": 582
+        },
+        "budget_unit": "attempts",
+        "training_target_attempts": 5000,
+        "feedback_routing": "split_nll_kl",
+        "routing_counts": {
+          "correction_attempts": 1379,
+          "correction_updates": 1354,
+          "correction_skipped": 25,
+          "retention_attempts": 3065,
+          "retention_updates": 3064,
+          "retention_skipped": 1,
+          "skipped_feedback_attempts": 556
+        },
+        "answer_routing": {
+          "correction_objective": "positive_nll_and_negative_nll_ascent_with_modulation",
+          "retention_reference_kl": {
+            "direction": "reference_to_student",
+            "reference_policy": "original_frozen_base_without_lora",
+            "vocabulary": "full",
+            "positions": "aligned_positive_response_tokens_only",
+            "temperature": 1.0,
+            "eos": "included_in_vocabulary_no_additional_target_positions",
+            "retention_guarantee": "local_first_order_only_not_a_finite_step_kl_bound"
+          },
+          "retention_kl_coefficient": 0.1,
+          "retention_max_update_norm": 0.001,
+          "retention_coefficient_policy": "multiply_KL_and_scale_actual_delta_cap",
+          "optimizer_state": "shared_original_optimizer_moments",
+          "gate": "nonempty_all_supported_positive_weight_no_rejected_or_unresolved_claims",
+          "retention_alignment": "no_boundary_crossing_truncated_or_unresolved_claims"
+        },
+        "feedback_status_counts": {
+          "has_negative_claims": 1379,
+          "all_claims_supported": 3595,
+          "unresolved_without_negative": 26
+        },
+        "training_settings": {
+          "mode": "modulated",
+          "lr": 0.002,
+          "alpha": 1.0,
+          "beta": 1.0,
+          "max_update_norm": 0.01,
+          "seed": 42,
+          "image_root": "/root/MVPG",
+          "max_new_tokens": 256,
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "allow_whole_claim_negative": true,
+          "skip_no_negative": false,
+          "audit_loss_change": true,
+          "optimizer": {
+            "name": "adamw",
+            "lr": 0.002,
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "weight_decay": 0.0,
+            "update_policy": "modulated_gradient_adamw_actual_delta_projection"
+          },
+          "audit_forward_mode": "grad_enabled_before_and_after",
+          "budget_unit": "attempts",
+          "target_attempts": 5000,
+          "recoverable_decomposition_failure": "committed_skip_without_labels",
+          "checkpoint_every_attempts": 100,
+          "feedback_routing": "split_nll_kl",
+          "answer_routing": {
+            "correction_objective": "positive_nll_and_negative_nll_ascent_with_modulation",
+            "retention_reference_kl": {
+              "direction": "reference_to_student",
+              "reference_policy": "original_frozen_base_without_lora",
+              "vocabulary": "full",
+              "positions": "aligned_positive_response_tokens_only",
+              "temperature": 1.0,
+              "eos": "included_in_vocabulary_no_additional_target_positions",
+              "retention_guarantee": "local_first_order_only_not_a_finite_step_kl_bound"
+            },
+            "retention_kl_coefficient": 0.1,
+            "retention_max_update_norm": 0.001,
+            "retention_coefficient_policy": "multiply_KL_and_scale_actual_delta_cap",
+            "optimizer_state": "shared_original_optimizer_moments",
+            "gate": "nonempty_all_supported_positive_weight_no_rejected_or_unresolved_claims",
+            "retention_alignment": "no_boundary_crossing_truncated_or_unresolved_claims"
+          },
+          "retention_kl_coefficient": 0.1,
+          "retention_max_update_norm": 0.001,
+          "initial_checkpoint": {
+            "path": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_5000step_20261104/train/checkpoint-000000",
+            "state_sha256": "8f2472ffe3ea0ca79bffafa4eb20f0369a859e3a5a52cd526851072a919a8227",
+            "files_sha256": {
+              "README.md": "6344e3be4654e0a583281e98c59107a52347ab6a0693c583914bf2e1e6609b92",
+              "adapter_config.json": "5bc0cb30acf9a20e2256763dd72328bd483df93180891c956148c1cb44907c80",
+              "adapter_model.bin": "1f34be47b29488ccaf9256452b76274d8e194b54a68ed98824c590eafd90c494",
+              "history.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "rng_state.pt": "74e8f815b1e309be95a66f7b209c0d8a6d40dbd6e8bb0d5c710534ad7bb2faad",
+              "special_tokens_map.json": "719833ff26ac897a3ec8ed946028a135de2a351470af59b4008744ab1f0ee9b7",
+              "tokenizer.model": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+              "tokenizer_config.json": "da2c5ff5f88052d5c491271c31f6f4a8f24b41764096a320c6ca53ef84f11b27"
+            }
+          }
+        },
+        "training_status": "completed",
+        "training_target_updates": null,
+        "continuation": {
+          "schema": "sealed_online_attempt_continuation_v1",
+          "parent_checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_1000attempt_20261105/train/checkpoint-000943-attempt-00001000",
+          "parent_state_sha256": "14120753cfedb6792ac2d181d919c63727e6ba94acb1dfdaca9cc5dc3bb19ba5",
+          "parent_plan": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_1000attempt_20261105/train/plan.json",
+          "parent_plan_sha256": "e1f9e65aa6554314eec9da4dc6760fbba5340f47354b198a7c8cd0258368bb9b",
+          "parent_source_sha256": {
+            "run/train_faithscore_online.py": "a2dcfeac516375e45c8163a5f0d8b32e770aef234d184489ce85ce6ecaa774c5",
+            "mvpg_run/claim_feedback/online_training.py": "6edf0736974393843d8515f7ab735fc9cc3a19078e8b65e0e05f5657395222cb",
+            "mvpg_run/claim_feedback/faithscore_runtime.py": "d98f80c20f30fbdc7838416ce5fede8fc03f0641085cde974cf7512991b6f238",
+            "mvpg_run/claim_feedback/faithscore_feedback.py": "e888c595e46993ede665c7b387a0e483f355de40f8fa5e0e332e7b8dbc987c32",
+            "mvpg_run/claim_feedback/faithscore_verifier.py": "1bf9d1c865243104652d1941a020e4a46c89b841001a0e02c3785f6b2e3db32b",
+            "mvpg_run/claim_feedback/optimization.py": "6b20f9e2bc3bac4dcce3e3f3307442188b87a74547dade33ba60a0210cc10554",
+            "mvpg_run/claim_feedback/backends.py": "c294b1f9094c251bf5d4248539757ed6dc20f00d258b77c793d419196fe0fb12",
+            "mvpg_run/claim_feedback/data.py": "134aed6c76c2b4daaab1ceaa51f944fbd8249a99d7117656ae575535ed9e18af",
+            "mvpg_run/llava_inference.py": "c3144963e924e44b94cd48adf79599c19dd5b5058e0022fec08eca1eb01a2457",
+            "mvpg_run/claim_feedback/metrics.py": "08ca0765da4961e1f7cb9396c4ec0842e252129800ac80f569b92204c50287d1"
+          },
+          "source_sha256": {
+            "run/train_faithscore_online.py": "60cecb9384c8241482383f64c69a3b93514df41a2877a65e1ffa018940a02164",
+            "mvpg_run/claim_feedback/online_training.py": "bc6cbb654e22ccaadba7bceb9e1f482b3a5cc2672fee8ba1ff2a5cff09a97e08",
+            "mvpg_run/claim_feedback/faithscore_runtime.py": "d98f80c20f30fbdc7838416ce5fede8fc03f0641085cde974cf7512991b6f238",
+            "mvpg_run/claim_feedback/faithscore_feedback.py": "e888c595e46993ede665c7b387a0e483f355de40f8fa5e0e332e7b8dbc987c32",
+            "mvpg_run/claim_feedback/faithscore_verifier.py": "1bf9d1c865243104652d1941a020e4a46c89b841001a0e02c3785f6b2e3db32b",
+            "mvpg_run/claim_feedback/optimization.py": "6b20f9e2bc3bac4dcce3e3f3307442188b87a74547dade33ba60a0210cc10554",
+            "mvpg_run/claim_feedback/backends.py": "c294b1f9094c251bf5d4248539757ed6dc20f00d258b77c793d419196fe0fb12",
+            "mvpg_run/claim_feedback/data.py": "134aed6c76c2b4daaab1ceaa51f944fbd8249a99d7117656ae575535ed9e18af",
+            "mvpg_run/llava_inference.py": "c3144963e924e44b94cd48adf79599c19dd5b5058e0022fec08eca1eb01a2457",
+            "mvpg_run/claim_feedback/metrics.py": "08ca0765da4961e1f7cb9396c4ec0842e252129800ac80f569b92204c50287d1",
+            "mvpg_run/claim_feedback/routing_windows.py": "c066fcc385d7dd7fa697e49311f260a8fceeba1672f861219836b05949336b60"
+          },
+          "source_changes": {
+            "mvpg_run/claim_feedback/online_training.py": {
+              "parent": "6edf0736974393843d8515f7ab735fc9cc3a19078e8b65e0e05f5657395222cb",
+              "current": "bc6cbb654e22ccaadba7bceb9e1f482b3a5cc2672fee8ba1ff2a5cff09a97e08"
+            },
+            "mvpg_run/claim_feedback/routing_windows.py": {
+              "parent": null,
+              "current": "c066fcc385d7dd7fa697e49311f260a8fceeba1672f861219836b05949336b60"
+            },
+            "run/train_faithscore_online.py": {
+              "parent": "a2dcfeac516375e45c8163a5f0d8b32e770aef234d184489ce85ce6ecaa774c5",
+              "current": "60cecb9384c8241482383f64c69a3b93514df41a2877a65e1ffa018940a02164"
+            }
+          },
+          "start_counts": {
+            "attempted": 1000,
+            "updated": 943,
+            "skipped": 57
+          },
+          "parent_target_attempts": 1000,
+          "target_attempts": 5000,
+          "checkpoint_every": 500,
+          "restored": [
+            "adapter",
+            "shared_optimizer_moments_and_step",
+            "rng",
+            "history",
+            "cumulative_image_cursor"
+          ],
+          "parent_artifacts": "remain_in_parent_directory_not_copied",
+          "start_routing_counts": {
+            "correction_attempts": 551,
+            "correction_updates": 547,
+            "correction_skipped": 4,
+            "retention_attempts": 397,
+            "retention_updates": 396,
+            "retention_skipped": 1,
+            "skipped_feedback_attempts": 52
+          }
+        },
+        "routing_windows": {
+          "start_attempt": 1000,
+          "window_size": 100,
+          "scope": "new_committed_attempts_only_no_parent_backfill"
+        }
+      },
+      "source": {
+        "summary": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/results.json",
+        "results_json": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/results.json",
+        "results_sha256": "4dc24b3c207fd69562fadcb472550a44b8ca297a83f2fb564321fb9d46790f0a",
+        "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/checkpoint-004418-attempt-00005000",
+        "adapter_sha256": {
+          "adapter_config.json": "20362b059b0a839cd799983f6d5a44d989b17084ce5fabf726d912706a0c1e4c",
+          "adapter_model.bin": "52f21edff9ab69f862849f0ca18d46df33d9efc6c157236b328e9727597bcc59"
+        },
+        "protocol": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/protocol.json",
+        "evaluation_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/protocol.json",
+        "evaluation_manifest_sha256": "ec9bddeea7bcb8177221f2c3e895fd3853c4d61ab035aab755a8edb93bf99ea6",
+        "status_json": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/status.json",
+        "completed_stage_outputs_sha256": {
+          "qa_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/qa.jsonl": "b35483a463a34dff5a22bf0182f54c8cbb46b1dd49c3b9a36160c18f611bff1b"
+          },
+          "mmhal_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/mmhal.jsonl": "a49bfe8ead9bac55d9d0d177744c4a2358c04d42d429377db1bd405701440811"
+          },
+          "pope_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/pope.jsonl": "2bc6e715d3b87ad2c36882bb0124562a49cbaadbdc5e04ae3072770b65597a22"
+          },
+          "amber_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/amber.jsonl": "e66e1c1e0b605aa38dfc0af825d4124ffe995f5eaa40dd6e7f91ede886007d15"
+          },
+          "object_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/object.jsonl": "dc12e33a96965af5b81205252f9d98bf1a6b200388398ba9b9817d8c3f4dda54"
+          },
+          "qa_review": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/qa.jsonl": "464a00a9fff8496e4467e14718cc2bb4b3e830b45c31f3d220f61756f3ce5b12",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/qa.jsonl.meta.json": "1973c1791e78f7a44dc2122d4826836bd67fa98ed5528d2fd8f5b647c2cf1a84"
+          },
+          "qa_score": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/qa_score.log": "4d26ee0bc55d08a1204251cfd933f59f94b41509c90537e3640a3a82ba41f9ee"
+          },
+          "mmhal_score": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/mmhal.jsonl": "61d784ceb8f98ae4025f7a819dec8235c26737c198ed5ff9bd27bb41c4bad86c",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/mmhal.jsonl.meta.json": "63a2b7cd7636829e840c2fd2fae04b60e4ee93b82e091854721ee1628cb8a9cb",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/mmhal_score.log": "152958f70da1ae9c50fbc400dcecdc9ad1a346627f2696d9bf4008431d9d0602"
+          },
+          "pope_score": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/pope_score.log": "fa679f316bca2bb29fdf793c2505cbad10d89bd3b82933f4a02c0bfe4b0f4a59"
+          },
+          "amber_score": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/amber_score.log": "8ca1117200a52c96d4ad78efb26716218ae71ea5070b7e60fc85f0dc9b6a97b4"
+          },
+          "object_score_local": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/object_local.json": "c6485016c6cdafababc8f604d4e8bde2f0bd16e79cda252c6a424a7246378214",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/object_score_local.log": "1c543029aff289ede5292fc6f6698ea660e1c3f015b9ad880ea8dc7c6c0ac2cc"
+          },
+          "object_score_gpt": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/object_gpt.json": "3332a39baa970d0024eeca97608474a36cfd35d60481c0e969a3595fb753d343",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/object_score_gpt.log": "aec64f83657661a5c326cb400ac777ea6c5f7c5cda556bfae2dc1348590aeb7d"
+          }
+        },
+        "training_snapshot": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/checkpoint-004418-attempt-00005000/online_state.json",
+        "training_snapshot_sha256": "cfc9562eec08afde9574c1d069a6a9c159971dabed1e8a395c0df18f3c6b57c5",
+        "training_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/manifest.json",
+        "training_manifest_sha256": "01fd2d24ae7a4ca150aad121c765e41e6399c2157b359aea76d21b88a715571f",
+        "training_plan": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/plan.json",
+        "training_plan_sha256": "562750e823041caf8313a824ee968e26798a245deddd662b7cae3fec8707efdd",
+        "routing_windows": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/routing_windows.json",
+        "routing_windows_sha256": "6820026f8d9e94303ab5ddedf28e5a0bb349724d8ef187923b957811bfbe78c5",
+        "local_results": "output/faithscore_routedkl_continuation_setup_20261106/evaluation/results.json",
+        "local_results_sha256": "4dc24b3c207fd69562fadcb472550a44b8ca297a83f2fb564321fb9d46790f0a"
+      },
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 64.95555555555555,
+          "mean_characters": 377.8777777777778,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 23.46875,
+          "mean_characters": 129.13541666666666,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.4286666666666665,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 59.050796812749006,
+          "mean_characters": 334.3247011952191,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 88.78333333333333,
+          "mean_characters": 514.4833333333333,
+          "empty_answers": 0
+        }
+      }
+    },
+    {
       "run_id": "sa1b7b_modulated_100step_seed42_deepseekflash",
       "method": "claim_feedback/modulated",
       "model": "llava-v1.5-7b",
