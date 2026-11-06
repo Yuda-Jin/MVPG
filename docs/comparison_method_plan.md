@@ -2,6 +2,8 @@
 
 更新日期：2026-11-06。本清单替代上一轮宽泛调研，当前仅保留 **11篇计划实验对比文献 + 2篇会引用的直接近邻**。未入选条目及其成绩已从本轮对比档案移除，历史版本由Git保存。本轮不启动训练或评测。
 
+发布条件复核见[代码、参数与训练反馈核查](../../../paper/对比方法_开源与训练反馈核查_2026-11-06.md)。**目前5/11篇确认有官方实质代码和训练后参数：OPA-DPO、HALVA、RLAIF-V、EFUF、SENTINEL。**LVLM-OnPolicy和TARS为部分实现，其他四篇未核实官方实现及参数，不能把11篇都称为已具备直接复现条件。
+
 ## 底模选择
 
 | 用途 | 固定型号 |
@@ -30,16 +32,18 @@
 | [OPA-DPO](https://arxiv.org/html/2501.09695v2) | ✓ | ✓ | — | M、O、Ag、P | 参考论文；专家修订偏好与我们的直接token反馈比较 | 官方7B/13B发布物；统一重评 |
 | [HALVA](https://arxiv.org/html/2405.18654v3) | ✓ | ✓ | — | M、Ag、P；另有C | 局部短语优化+KL保持能力 | 官方LoRA；O300需统一补评，C不冒充O |
 | [RLAIF-V](https://arxiv.org/html/2405.17220v3) | ✓ | — | — | M、O；AMBER原文主要Ad | 开源模型事实反馈与迭代对齐 | 官方7B整模；不借用12B为13B |
-| [EFUF](https://aclanthology.org/2024.emnlp-main.67.pdf) | 实现适配† | — | — | P；另有C | 无偏好对、局部正负NLL，是监督设置直接对照 | 官方代码默认LLaVA1.5-7B；论文LLaVA版本需区分 |
+| [EFUF](https://aclanthology.org/2024.emnlp-main.67.pdf) | 实现适配† | — | — | P；另有C | 无偏好对、局部正负NLL，是监督设置直接对照 | 官方7B增量参数已核实；模型卡为LLaVA1.5-7B，原文版本仍需区分 |
 | [SENTINEL](https://arxiv.org/html/2507.12455v3) | ✓ | ✓ | ✓ | L：O、Ag；Q：O | 句级视觉核验与上下文偏好学习 | 三个目标底模均有官方资源；Q的Ag不是原文已报 |
-| [LVLM-OnPolicy](https://arxiv.org/html/2512.00706) | ✓ | ✓ | — | M、O、Ag | 在线候选筛选与迭代更新 | 代码公开；最终权重未核实，需训练复现 |
-| [TARS](https://arxiv.org/html/2507.21584v4) | ✓ | ✓ | — | M、O、Ag、P | token自适应优化，并同时考察Cover | 代码公开；Mask/Replace配方分开 |
+| [LVLM-OnPolicy](https://arxiv.org/html/2512.00706) | ✓ | ✓ | — | M、O、Ag | 在线候选筛选与迭代更新 | 部分代码；作者Hub有迭代LoRA，但论文最终身份、样本加权实现待核 |
+| [TARS](https://arxiv.org/html/2507.21584v4) | ✓ | ✓ | — | M、O、Ag、P | token自适应优化，并同时考察Cover | 部分训练代码；方法开关需核、已查评测仍占位，无已核实最终参数 |
 | [VES-RFT](https://openaccess.thecvf.com/content/CVPR2026/papers/Hou_VES-RFT_Rewarding_Visual_Evidence_Sensitivity_to_Mitigate_Hallucinations_in_Large_CVPR_2026_paper.pdf) | ✓ | — | 指令版† | Ag、P；另有C | 视觉证据敏感度与可验证奖励的GRPO+KL | 原文配方；代码/最终权重未核实 |
 | [MISP-DPO](https://arxiv.org/html/2509.25717) | HF† | — | △ | M、P | 近期多负样本DPO；覆盖两个模型系列 | 论文只写Qwen2.5-VL7B；精确Instruct checkpoint待核 |
 | [SCAPO+DOPA](https://arxiv.org/html/2609.35294v1) | — | — | ✓ | M、Ag | 子句奖励、细粒度更新、避免少说的直接对照 | Instruct版本明确；代码/数据/权重未核实 |
 | [OPPO](https://arxiv.org/html/2606.29805v2) | ✓ | — | △ | M、O、Ag、P | 视觉证据强度与span/token约束；补最新跨系列方法 | 明确Qwen2.5-VL7B，但完整checkpoint未披露；实现未核实 |
 
 这些是后续对比对象，不是已完成复现。SENTINEL的Qwen底模证据见[官方模型卡](https://huggingface.co/psp-dada/Qwen2.5-VL-7B-Instruct-SENTINEL)及原文Table19；其LLaVA主表Ag成绩不能当作Qwen的Ag成绩。EFUF官方实现见[默认模型配置](https://raw.githubusercontent.com/starreeze/efuf/main/common/args.py)，原论文只写LLaVA的历史数字保留版本限制。
+
+训练规模及反馈依赖已逐篇补入[训练反馈核查](../../../paper/对比方法_开源与训练反馈核查_2026-11-06.md#数据量与反馈来源)。统计单位分别是图片、prompt、偏好对及反馈器训练样本；原文未披露的实际训练量或裁判型号标为未报告。
 
 ## 分底模安排
 
