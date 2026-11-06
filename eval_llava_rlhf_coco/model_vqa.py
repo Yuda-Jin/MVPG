@@ -35,7 +35,11 @@ def eval_model(args):
     model_path = os.path.expanduser(args.model_path)
     model_name = get_model_name_from_path(model_path)
     compute_dtype = torch.float16
-    if args.use_qlora:
+    if getattr(args, "released_format", None):
+        from mvpg_run.released_baseline_inference import load_released_baseline
+        model, tokenizer, image_processor, compute_dtype = load_released_baseline(
+            model_path, args.released_format, args.qlora_path or None)
+    elif args.use_qlora:
         from mvpg_run.llava_inference import load_lora_for_inference
         model, tokenizer, image_processor, compute_dtype = load_lora_for_inference(
             model_path, args.qlora_path, device="cuda", precision="bf16")
@@ -119,6 +123,7 @@ if __name__ == "__main__":
                         help="Equal-token-length batches; default retains singleton evaluation")
     parser.add_argument("--use-qlora", type=bool, default=False)
     parser.add_argument("--qlora-path", type=str, default="")
+    parser.add_argument("--released-format", choices=("lora", "full"), default=None)
     parser.add_argument("--short_eval", type=bool, default=False)
     parser.add_argument("--image_aspect_ratio", type=str, default="pad")
     parser.add_argument("--test-prompt", type=str,

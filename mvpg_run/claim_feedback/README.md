@@ -136,6 +136,8 @@ scores = scorer(record["image"], [claim["text"] for claim in eligible_claims])
 
 因此负标签表示校准条件下接受的**弱负反馈**。默认 `allow_whole_claim_negative=False`：只有声明级负判断、没有可靠错误槽位时继续未决。开启整声明负反馈是消融，应单独报告。正负反馈 precision、选择覆盖率、未决比例、自然错误与位置偏置必须先于效果结论审核。
 
+使用视觉 LLM 对自然生成对象声明独立标注、测量 FG-CLIP2 判别能力并重新校准双阈值的补充实验，见[实验方案与独立工具](../../docs/fgclip_feedback_diagnostic.md)。该诊断不会自动改写训练反馈或阈值；LLM 标签仍需人工审核。
+
 ## 原文 token 对齐
 
 `align_claims(record, offsets, ...)` 返回训练单元和审计统计。单元格式为 `{"claim_id": ..., "label": "+/-", "weight": ..., "token_indices": [...]}`，索引仅针对回答 token。

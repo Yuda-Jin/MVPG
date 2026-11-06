@@ -1,0 +1,33 @@
+{
+  "schema": "mvpg_released_baselines_v1",
+  "checked_on": "2026-11-06",
+  "entries": [
+    {
+      "method": "OPA-DPO",
+      "model_family": "LLaVA-v1.5-7B",
+      "format": "lora",
+      "repository": "zhyang2226/opadpo-lora_llava-v1.5-7b",
+      "revision": "f589492241ddfaf195cdedd20781edfa8d072717",
+      "official_code": "https://github.com/zhyang2226/OPA-DPO",
+      "base_repository": "liuhaotian/llava-v1.5-7b"
+    },
+    {
+      "method": "HALVA",
+      "model_family": "LLaVA-v1.5-7B",
+      "format": "lora",
+      "repository": "pritamqu/halva7b-lora",
+      "revision": "9b96dbf31c5622157fbb90136dacf619addaf3c6",
+      "official_code": "https://github.com/pritamqu/HALVA",
+      "base_repository": "liuhaotian/llava-v1.5-7b"
+    },
+    {
+      "method": "RLAIF-V",
+      "model_family": "LLaVA-v1.5-7B",
+      "format": "full",
+      "repository": "openbmb/RLAIF-V-7B",
+      "revision": "90e8e7338297c7ee753ae706b1571d46225c5c19",
+      "official_code": "https://github.com/RLHF-V/RLAIF-V",
+      "base_repository": "liuhaotian/llava-v1.5-7b"
+    }
+  ]
+}
