@@ -56,4 +56,10 @@ python run/supervise_release_reproduction.py --output-dir /root/autodl-tmp/outpu
 
 若当前监督进程仍在运行，可以添加`--wait`启动一次恢复程序。它先等待监督锁释放，再恢复未完成任务，不另起并行GPU任务，也不重复已完成模型；不是无限循环重跑。
 
+AutoDL学术加速可用`--network-turbo`启用，入口在当前进程内执行`source /etc/network_turbo`并只读取代理和证书变量，默认改用`https://huggingface.co`。裁判API主机加入`no_proxy`，保持原评分网络；不输出或保存代理地址、完整环境或私密凭据。配置概要记在`details/supervisor/network.json`。已运行进程不会自动继承新设置，需要保留断点恢复队列。恢复程序也要带同一参数。官方范围见[AutoDL文档](https://www.autodl.com/docs/network_turbo/)。
+
+```text
+python run/supervise_release_reproduction.py --output-dir /root/autodl-tmp/output/released_baseline_reproduction_20261106 --network-turbo
+```
+
 本地`paper`下的新CSV是已同步快照；运行中的权威结果位于云端，查询进度或结束时同步下载，不声称云端自动写入未挂载的本地OneDrive目录。论文原报行与DeepSeek重评行的来源字段必须保留，不能对整张混合表直接进行“统一协议”排名。

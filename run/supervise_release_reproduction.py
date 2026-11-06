@@ -9,11 +9,37 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 
 REPO=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(REPO))
 from mvpg_run.comparison_reproduction import atomic_json,read_json
 from run.evaluate_checkpoint import run_lock
+from run.evaluate_retention import load_environment
+
+
+def academic_turbo_environment(environment, judge_host, *, source_path=Path('/etc/network_turbo')):
+    """Import only proxy/CA settings; never log or persist the sourced environment."""
+    if not source_path.is_file():
+        raise ValueError('AutoDL academic acceleration script is missing')
+    result = subprocess.run(['bash', '-c', 'source "$1" >/dev/null 2>&1 && env -0',
+                             'mvpg-network-turbo', str(source_path)], env=environment,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        raise ValueError('Could not enable AutoDL academic acceleration')
+    sourced = dict(os.fsdecode(item).split('=', 1) for item in result.stdout.split(b'\0') if b'=' in item)
+    keys = ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY',
+            'no_proxy', 'NO_PROXY', 'REQUESTS_CA_BUNDLE', 'SSL_CERT_FILE')
+    updated = dict(environment)
+    updated.update({key: sourced[key] for key in keys if key in sourced})
+    if not (updated.get('https_proxy') or updated.get('HTTPS_PROXY')):
+        raise ValueError('Academic acceleration did not configure an HTTPS proxy')
+    bypass = [part.strip() for key in ('no_proxy', 'NO_PROXY')
+              for part in updated.get(key, '').split(',') if part.strip()]
+    if judge_host:
+        bypass.append(judge_host)
+    updated['no_proxy'] = updated['NO_PROXY'] = ','.join(dict.fromkeys(bypass))
+    return updated
 
 
 @contextmanager
@@ -42,9 +68,11 @@ def main(argv=None):
     p.add_argument('--cache-root',type=Path,default=Path('/root/autodl-tmp/cache/released-baselines'))
     p.add_argument('--qwen-env',type=Path,default=Path('/root/autodl-tmp/envs/mvpg-qwen-release'))
     p.add_argument('--env-file',type=Path,default=REPO/'.env')
-    p.add_argument('--endpoint',default='https://hf-mirror.com')
+    p.add_argument('--endpoint',default=None)
+    p.add_argument('--network-turbo',action='store_true',help='Enable AutoDL academic acceleration and bypass the judge API host.')
     p.add_argument('--wait',action='store_true',help='Wait for an active supervisor, then resume unfinished jobs once.')
     args=p.parse_args(argv)
+    args.endpoint = args.endpoint or ('https://huggingface.co' if args.network_turbo else 'https://hf-mirror.com')
     root=args.output_dir.resolve();details=root/'details';details.mkdir(parents=True,exist_ok=True)
     supervisor=details/'supervisor';supervisor.mkdir(exist_ok=True)
     with supervisor_lock(supervisor, wait=args.wait):
@@ -52,6 +80,14 @@ def main(argv=None):
         status=supervisor/'status.json'
         atomic_json(status,{'status':'starting','pid':os.getpid(),'started_at_unix':time.time()})
         env=dict(os.environ)
+        network={'academic_turbo':args.network_turbo,'endpoint':args.endpoint}
+        if args.network_turbo:
+            settings=load_environment(args.env_file)
+            judge_host=urlsplit(settings.get('OPENAI_ENDPOINT') or settings.get('OPENAI_BASE_URL') or 'https://api.openai.com').hostname
+            env=academic_turbo_environment(env,judge_host)
+            network['judge_proxy_bypass']=judge_host
+            print('Academic acceleration enabled for public model downloads; judge API host bypasses the proxy.',flush=True)
+        atomic_json(supervisor/'network.json',network)
         env.update(HF_ENDPOINT=args.endpoint,HF_HUB_DOWNLOAD_TIMEOUT='600',HF_HUB_ETAG_TIMEOUT='60',
                    HF_HOME='/root/autodl-tmp/cache/huggingface',XDG_CACHE_HOME='/root/autodl-tmp/cache',
                    PIP_CACHE_DIR='/root/autodl-tmp/cache/pip',TOKENIZERS_PARALLELISM='false')
