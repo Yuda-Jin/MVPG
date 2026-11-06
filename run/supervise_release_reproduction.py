@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 REPO=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(REPO))
-from mvpg_run.comparison_reproduction import atomic_json,read_json
+from mvpg_run.comparison_reproduction import atomic_json,read_json,TERMINAL_JOB_STATUSES
 from run.evaluate_checkpoint import run_lock
 from run.evaluate_retention import load_environment
 
@@ -120,8 +120,10 @@ def main(argv=None):
                 right_code=code
                 log.write('Qwen isolated environment setup failed; Qwen jobs remain pending.\n')
         final=read_json(details/'plan.json')
-        ok=all(j['status']=='completed' for j in final['jobs'])
-        atomic_json(status,{'status':'completed' if ok else 'incomplete','pid':os.getpid(),
+        ok=all(j['status'] in TERMINAL_JOB_STATUSES for j in final['jobs'])
+        skipped=[j['id'] for j in final['jobs'] if j['status']=='skipped_user']
+        outcome=('completed_with_skips' if skipped else 'completed') if ok else 'incomplete'
+        atomic_json(status,{'status':outcome,'pid':os.getpid(),'skipped_by_user':skipped,
                             'finished_at_unix':time.time(),'llava_exit_code':left.returncode,
                             'qwen_exit_code':right_code})
         return 0 if ok else 1

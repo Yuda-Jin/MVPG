@@ -33,6 +33,8 @@ Qwen使用独立环境`/root/autodl-tmp/envs/mvpg-qwen-release`，固定Transfor
 
 网络中断、超时、HTTP429/5xx按同一固定版本断点续传，单文件最多尝试五次并记录重试。权限或不存在等HTTP错误、校验失败不做网络重试。保留未完成下载；恢复队列不重复已完成模型的评测。
 
+用户要求暂时跳过的任务使用`skipped_user`状态，其11项指标留空，不回填论文值。普通恢复和`--wait`恢复均不会重新运行该任务。所有其余任务完成后，监督状态为`completed_with_skips`，并列出跳过任务，不冒称全部模型都已评测。缓存及未完成评测产物保留。先停止正在使用队列的进程，再执行`run/reproduce_comparison.py skip --output-dir ... --jobs <model_id> --reason "用户说明"`；该命令持有队列锁，拒绝擦除已完成模型的成绩。日后须有用户明确恢复指令，再将对应任务恢复为`pending`。
+
 云端入口：`/root/autodl-tmp/output/released_baseline_reproduction_20261106/`。
 
 ```text

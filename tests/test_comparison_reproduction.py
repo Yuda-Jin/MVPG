@@ -103,6 +103,46 @@ def test_unknown_selected_job_is_rejected_before_evaluation(tmp_path):
     assert not (tmp_path/'run'/'results.csv').exists()
 
 
+def test_user_skip_clears_metrics_and_is_never_retried(tmp_path,monkeypatch):
+    source,manifest,_=fixture_table(tmp_path)
+    plan=cr.make_plan(source,manifest,tmp_path/'run')
+    row=plan['rows'][1]
+    row.update({column:'1' for column in cr.METRICS})
+    row['Protocol SHA256']='old-partial'
+    cr.skip_jobs(plan,{'sentinel'},'用户暂时跳过')
+    assert row['Reproduction Status']=='skipped_user'
+    assert all(row[column]=='' for column in cr.METRICS)
+    assert row['Protocol SHA256']==''
+    def forbidden(*a,**kw):pytest.fail('Skipped job must not download or evaluate')
+    monkeypatch.setattr(cr,'prepare_component',forbidden)
+    assert cr.run_queue(plan,tmp_path/'run',data_root=tmp_path,cache_root=tmp_path,
+                        env_file=tmp_path/'.env',project_root=tmp_path,selected_ids={'sentinel'})
+    assert plan['jobs'][1]['attempts']==0
+
+
+def test_skip_validation_does_not_erase_completed_results(tmp_path):
+    source,manifest,_=fixture_table(tmp_path)
+    plan=cr.make_plan(source,manifest,tmp_path/'run')
+    plan['jobs'][0]['status']='completed'
+    previous=json.dumps(plan,sort_keys=True)
+    with pytest.raises(ValueError,match='completed'):
+        cr.skip_jobs(plan,{'base','sentinel'},'skip')
+    assert json.dumps(plan,sort_keys=True)==previous
+    with pytest.raises(ValueError,match='known'):
+        cr.skip_jobs(plan,{'typo'},'skip')
+
+
+def test_cli_skip_persists_blank_row_and_keeps_other_rows(tmp_path):
+    from run.reproduce_comparison import main
+    source,manifest,_=fixture_table(tmp_path)
+    cr.make_plan(source,manifest,tmp_path/'run')
+    assert main(['skip','--output-dir',str(tmp_path/'run'),'--jobs','sentinel'])==0
+    saved=cr.read_json(tmp_path/'run/details/plan.json')
+    assert saved['jobs'][1]['status']=='skipped_user'
+    assert saved['rows'][2]['Result Source']=='paper_reported_fallback'
+    assert all(saved['rows'][2][column]=='9' for column in cr.METRICS)
+
+
 def test_failed_public_model_keeps_blank_metrics(tmp_path,monkeypatch):
     source,manifest,_=fixture_table(tmp_path)
     plan=cr.make_plan(source,manifest,tmp_path/'run')

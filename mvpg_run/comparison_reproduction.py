@@ -36,6 +36,7 @@ METRICS = {
 }
 EXTRA_COLUMNS = ['Reproduction Status', 'Official Weights', 'Weights Revision',
                  'Evaluation ID', 'Protocol SHA256']
+TERMINAL_JOB_STATUSES = {'completed', 'skipped_user'}
 
 
 def read_json(path):
@@ -168,6 +169,28 @@ def fill_metrics(row, metrics):
         if value < 0 or (maximum is not None and value > maximum):
             raise ValueError('Out-of-range completed metric: ' + name)
         row[column] = str(round(value, 6))
+
+
+def skip_jobs(plan, job_ids, reason):
+    """An explicit user skip is persistent and never becomes a paper fallback."""
+    selected = [j for j in plan['jobs'] if j['id'] in job_ids]
+    if not job_ids or {j['id'] for j in selected} != set(job_ids):
+        raise ValueError('Skip requires known nonempty model job IDs')
+    if any(j['status'] == 'completed' for j in selected):
+        raise ValueError('Cannot erase a completed result through skip')
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError('Skip requires a reason')
+    for job in selected:
+        row = plan['rows'][job['row_index']]
+        if job['status'] != 'skipped_user':
+            job['status_before_skip'] = job['status']
+        job.update(status='skipped_user', skipped_at=datetime.now(timezone.utc).isoformat(), skip_reason=reason)
+        job.pop('error', None)
+        for column in METRICS:
+            row[column] = ''
+        row.update({'Result Source': 'officialweights_retest_skipped', 'Reproduction Status': 'skipped_user',
+                    'Evaluation Judge': '', 'Protocol SHA256': '', 'Source Path': '',
+                    'Notes': reason + '；用户要求暂时跳过，不参与自动恢复；指标留空，未回填论文值。'})
 
 
 def verify_file(path, expected):
@@ -323,6 +346,8 @@ def run_queue(plan, output_dir, *, data_root, cache_root, env_file, project_root
     for job in plan['jobs']:
         if selected_ids and job['id'] not in selected_ids:
             continue
+        if job['status'] == 'skipped_user':
+            continue
         if job['status'] == 'completed':
             validate_complete_result(read_json(job['results_path']), job['spec'])
             continue
@@ -379,4 +404,4 @@ def run_queue(plan, output_dir, *, data_root, cache_root, env_file, project_root
                 publish(plan,output_dir,table_mirror=table_mirror)
                 raise
         publish(plan,output_dir,table_mirror=table_mirror)
-    return all(j['status']=='completed' for j in plan['jobs'] if not selected_ids or j['id'] in selected_ids)
+    return all(j['status'] in TERMINAL_JOB_STATUSES for j in plan['jobs'] if not selected_ids or j['id'] in selected_ids)
