@@ -170,8 +170,10 @@ def main(argv=None):
     saved_plan_path = Path(args.output_dir) / "plan.json"
     has_saved_windows = (saved_plan_path.is_file()
         and bool(json.loads(saved_plan_path.read_text(encoding="utf-8")).get("routing_windows")))
-    if args.continue_from or args.routing_window_start is not None or has_saved_windows:
+    if (args.continue_from or args.routing_window_start is not None or has_saved_windows
+            or (not saved_plan_path.exists() and args.feedback_routing == "split_nll_kl" and args.budget_unit == "attempts")):
         source_files.append(REPO / "mvpg_run/claim_feedback/routing_windows.py")
+    source_files.append(REPO / "mvpg_run/claim_feedback/training_diagnostics.py")
     configuration["source_sha256"] = {
         str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files}
     result = train_online(backend, records, feedback, args.output_dir,

@@ -12,6 +12,9 @@ from pathlib import Path
 import statistics
 import tempfile
 
+from .training_diagnostics import (accumulate_loss_statistics, empty_loss_statistics,
+                                   named_training_scalars, summarize_loss_statistics)
+
 
 COUNT_KEYS = ("attempted", "correction_updates", "retention_updates", "skipped",
     "correction_attempts", "retention_attempts", "skipped_feedback_attempts",
@@ -32,7 +35,8 @@ def _empty():
     return {"counts": Counter({key: 0 for key in COUNT_KEYS}),
             "diagnostics": Counter({key: 0 for key in DIAGNOSTIC_KEYS}),
             "reason_counts": Counter(), "skip_reason_counts": Counter(),
-            "feedback_status_counts": Counter(), "alignment_counts": Counter()}
+            "feedback_status_counts": Counter(), "alignment_counts": Counter(),
+            "loss_statistics": empty_loss_statistics()}
 
 
 def _validate(row):
@@ -60,6 +64,7 @@ def _validate(row):
     for key in ALIGNMENT_KEYS:
         if key in alignment and (type(alignment[key]) is not int or alignment[key] < 0):
             raise ValueError(f"Routing window {key} must be a nonnegative integer")
+    named_training_scalars(row)
 
 
 def _accumulate(bucket, row):
@@ -101,6 +106,7 @@ def _accumulate(bucket, row):
     for key in ALIGNMENT_KEYS:
         if key in alignment:
             bucket["alignment_counts"][key] += alignment[key]
+    accumulate_loss_statistics(bucket["loss_statistics"], row)
 
 
 def _proportions(bucket):
@@ -128,7 +134,8 @@ def _window(bucket, start, size, index):
     result = {"window_index": index, "first_attempt": start, "last_attempt": start + n - 1,
         "planned_last_attempt": start + size - 1, "window_size": size,
         "status": "complete" if complete else "partial", "denominator": n,
-        **{key: dict(value) for key, value in bucket.items()},
+        **{key: dict(value) for key, value in bucket.items() if key != "loss_statistics"},
+        "loss_statistics": summarize_loss_statistics(bucket["loss_statistics"]),
         "proportions": _proportions(bucket) if complete else None,
         "partial_proportions": None if complete else _proportions(bucket)}
     labelled = bucket["diagnostics"]["answers_with_verifiable_claims"]
@@ -219,14 +226,28 @@ def _render(summary):
         "", f"已记录 {summary['recorded_attempts']} 次新推理，完整窗口 {summary['complete_window_count']} 个。恢复时依据已封存历史重新构建，旧窗口文件不作为恢复依据。",
         "", "## 完整窗口：实际更新与跳过", "",
         "纠错更新、KL更新、跳过三列互斥，合计100%；纠错路由被选中不代表完成了纠错更新。",
-        "", "| 推理区间 | 纠错更新 | KL更新 | 跳过 |", "|---|---:|---:|---:|"]
+        "", "| 推理区间 | 纠错更新数 / 占比 | KL更新数 / 占比 | 跳过数 / 占比 |", "|---|---:|---:|---:|"]
     windows = summary["complete_windows"]
     for row in windows:
         p = row["proportions"]["successful_updates_and_skips"]
-        lines.append(f"| {row['first_attempt']}–{row['last_attempt']} | " + " | ".join(_pct(p[key]) for key in
+        lines.append(f"| {row['first_attempt']}–{row['last_attempt']} | " + " | ".join(f"{row['counts'][key]} / {_pct(p[key])}" for key in
             ("correction_updates", "retention_updates", "skipped")) + " |")
     if not windows:
         lines += ["", "尚无完整窗口；不发布完整窗口比例。"]
+    lines += ["", "## 完整窗口：按更新分支统计loss", "",
+        "各均值只使用对应分支成功更新且记录了该值的回答，括号是有效记录数；未记录不补0。纠错负NLL的优化方向为上升，正NLL为下降；KL列为未乘系数的原始KL。after−before仅在实际执行更新后复核时可用。在线样本在变化，这些均值不是固定验证集的收敛曲线。",
+        "", "| 推理区间 | 正NLL | 负NLL | 正NLL变化 | 负NLL变化 | 原始KL | 原始KL变化 | 加权KL优化loss |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for row in windows:
+        scalar = row["loss_statistics"]
+        cells = []
+        for branch, key in (("correction", "positive_nll"), ("correction", "negative_nll"),
+                            ("correction", "positive_nll_delta"), ("correction", "negative_nll_delta"),
+                            ("retention", "reference_kl"), ("retention", "reference_kl_delta"),
+                            ("retention", "weighted_reference_kl")):
+            value = scalar[branch]["scalars"][key]
+            cells.append("—" if value["mean"] is None else f"{value['mean']:.6g} ({value['observed_updates']})")
+        lines.append(f"| {row['first_attempt']}–{row['last_attempt']} | " + " | ".join(cells) + " |")
     lines += ["", "## 完整窗口：反馈路由与未执行更新", "",
         "前三个比例合计100%。分支内跳过数包含在前表的全部跳过中，不能再与全部跳过相加。",
         "", "| 推理区间 | 纠错路由 | KL路由 | 反馈直接跳过 | 纠错分支内跳过数 | KL分支内跳过数 |",
@@ -348,7 +369,8 @@ class RoutingWindowRecorder:
                 "unit": "committed_image_generation_attempts", "recovery_source": "sealed_history_prefix"},
             "recorded_attempts": self._recorded, "last_attempt": self.start_attempt + self._recorded,
             "complete_window_count": len(complete), "complete_windows": complete, "partial_window": partial,
-            "totals": {key: dict(value) for key, value in self._total.items()},
+            "totals": {**{key: dict(value) for key, value in self._total.items() if key != "loss_statistics"},
+                       "loss_statistics": summarize_loss_statistics(self._total["loss_statistics"])},
             "descriptive_trends": _trends(complete)}
 
     def publish(self):
@@ -356,3 +378,6 @@ class RoutingWindowRecorder:
         _atomic_text(self.root / "routing_windows.json", json.dumps(summary, ensure_ascii=False,
             sort_keys=True, indent=2, allow_nan=False) + "\n")
         _atomic_text(self.root / "routing_windows.md", _render(summary))
+        rows = summary["complete_windows"] + ([summary["partial_window"]] if summary["partial_window"] else [])
+        _atomic_text(self.root / "routing_windows.jsonl", "".join(
+            json.dumps(row, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n" for row in rows))

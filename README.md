@@ -1,18 +1,20 @@
-# MVPG：声明级视觉反馈与回答内更新调制
+# MVPG：声明级反馈与回答分流训练
 
-本分支实现当前 story：图像与问题 → MLLM 生成回答 → DiscoSG 申明分解 → 冻结视觉支持核验 → 原文 token 对齐 → 正负梯度调制 → LLM LoRA 更新。训练不要求外部完整修订回答或响应级偏好对，内部仍使用自动产生的正负伪反馈和校准阈值。
+当前基准为 **COCO / FaithScore / 回答分流，累计5000次推理、4418次有效更新**。学生在线生成回答后，解析器提取声明，由冻结LLaVA-1.5-13B核验：含负声明的回答执行正负NLL与梯度调制；满足完整全正条件的回答执行原始底模到学生的KL保留。训练使用AdamW与语言侧LoRA。
 
-完整方法边界、JSONL 格式、五种更新对照和运行命令见 [声明级视觉反馈说明](mvpg_run/claim_feedback/README.md)。
+- [固定基准与训练日志约定](docs/current_baseline.md)
+- [当前实验结果](output/current/baseline/results.md)与[全部实验对照](EXPERIMENT_RESULTS.md)
+- [每百次推理的纠错次数与loss曲线](output/current/baseline/training_diagnostics/routing_windows.md)
+- [事实判别器选型](output/verifiers/selection/results.md)
+- [输出目录入口](output/README.md)
 
-历次已完成评测统一记录在根目录的 [实验评估结果总表](EXPERIMENT_RESULTS.md)，包括参考论文的10项指标、训练预算、实际更新次数及生成长度。原始数值和来源索引保存在受Git管理的 `docs/experiment_results.json`；原始回答、裁判记录和检查点仍留在 `output/`。当前表格维护方式见 [续训与实验对照说明](docs/training_resume_and_comparison.md#实验对照表)。
-
-7B/13B 的真实训练、检查点回读及显存诊断已通过，具体输入边界、数值限制和复现路径见 [云端训练调试报告](docs/server_training_report.md)。7B 的100步与5000步全套评测已完成，结果见 [5000步评测报告](docs/sa1b_5000step_evaluation_report.md)；当前结果呈混合变化，尚无同协议未训练底模对照。
+已将未开展的对比方法重评实现移出当前代码，研究记录仍在docs，代码可从清理前提交`086ba00`恢复。全部幻觉benchmark脚本、标注、模型缓存与续训检查点保留。本次不启动学生训练或对比方法补实验。
 
 ## 目录与入口
 
 | 路径 | 用途 |
 |---|---|
-| `mvpg_run/claim_feedback/` | 当前训练链路：生成、分解、核验、审计及单回答 SGD 调制 |
+| `mvpg_run/claim_feedback/` | 当前训练链路：生成、声明核验、对齐、回答分流、AdamW调制及日志 |
 | `mvpg_run/llava_inference.py` | 当前训练和 LoRA 评估共用的 LLaVA 加载、prompt 与图像处理 |
 | `mvpg_run/fgclip_local.py`、`mvpg_run/fgclip2/` | 冻结 FG-CLIP2 后端及兼容实现 |
 | `eval_llava_rlhf_coco/` | 幻觉与能力评估代码、问题、标注及评分汇总 |

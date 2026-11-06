@@ -44,3 +44,7 @@ htmlcov/
 adapter_model.bin
 adapter_model.safetensors
 *.tmp
+
+# Incomplete downloads and local plotting caches are never source artifacts.
+*.partial
+.matplotlib/

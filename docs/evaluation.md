@@ -17,8 +17,8 @@ python run/evaluate_checkpoint.py --checkpoint /path/to/train/checkpoint-005000
 
 ## 看结果
 
-默认输出位于数据盘`output/benchmark_results/<模型>_step<实际步数>_<权重哈希>/`。
-不在该服务器环境中时，使用项目的`output/benchmark_results/`。
+默认输出位于数据盘`output/evaluations/benchmark_results/<模型>_step<实际步数>_<权重哈希>/`。
+不在该服务器环境中时，使用项目的`output/evaluations/benchmark_results/`。
 每个结果目录只保留三个入口：
 
 ```text

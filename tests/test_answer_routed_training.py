@@ -103,6 +103,21 @@ def run(backend, kinds, root, **kwargs):
 
 
 class AnswerRoutingTrainingTests(unittest.TestCase):
+    def test_new_routed_run_records_inference_windows_and_rebuilds_logs_without_duplicates(self):
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / 'run'
+            run(Backend(), {'mixed': 'mixed', 'clean': 'positive'}, root, routing_window_size=2)
+            window = json.loads((root / 'routing_windows.json').read_text())
+            self.assertEqual(window['window_definition']['excluded_through_attempt'], 0)
+            self.assertEqual(window['complete_windows'][0]['counts']['attempted'], 2)
+            before = (root / 'train.log').read_text()
+            self.assertEqual(len(before.splitlines()), 2)
+            self.assertIn('positive_nll', before)
+            self.assertIn('reference_kl', before)
+            run(Backend(), {'mixed': 'mixed', 'clean': 'positive'}, root,
+                routing_window_size=2, resume='auto')
+            self.assertEqual((root / 'train.log').read_text(), before)
+
     def test_correction_and_retention_use_distinct_objectives_and_delta_caps(self):
         with tempfile.TemporaryDirectory() as parent:
             root = Path(parent) / 'run'

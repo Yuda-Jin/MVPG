@@ -1,7 +1,7 @@
 """Maintain sourced paper results and local experiments without mixing protocols.
 
 The editable reference data is versioned under run/reference_results. Generated
-registry.json and comparison.md live under output/experiment_comparison.
+registry.json and comparison.md live under output/evaluations/comparison.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 SCHEMA_VERSION = 1
 DEFAULT_REFERENCE = Path(__file__).resolve().parent / "reference_results/opa_dpo.json"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUTPUT = PROJECT_ROOT / "output/experiment_comparison"
+DEFAULT_OUTPUT = PROJECT_ROOT / "output/evaluations/comparison"
 GENERATIVE_COLUMNS = (
     ("object_hal_chairs", "ObjectHal CHAIRs↓"),
     ("object_hal_chairi", "ObjectHal CHAIRi↓"),
@@ -482,7 +482,7 @@ def main():
     parser.add_argument("--training-data", help="Descriptive dataset/protocol label; does not change training")
     parser.add_argument("--feedback-source", help="Training feedback source, separate from the evaluation judge")
     parser.add_argument("--reference-file", default=str(DEFAULT_REFERENCE))
-    parser.add_argument("--output-dir", default="output/experiment_comparison")
+    parser.add_argument("--output-dir", default="output/evaluations/comparison")
     parser.add_argument("--allow-incomplete-update", action="store_true")
     args = parser.parse_args()
     if args.summary and not all((args.run_id, args.method, args.model, args.judge)):

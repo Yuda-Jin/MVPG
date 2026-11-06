@@ -432,7 +432,7 @@ class Evaluation:
         self.save()
         if self.state["status"] == "completed":
             registered = register_retention_results(self.root / "results.json",
-                output_dir=REPO / "output/experiment_comparison")
+                output_dir=REPO / "output/evaluations/comparison")
             print(f"Registered {len(registered)} complete checkpoint results", flush=True)
         return 0 if self.state["status"] == "completed" else 1
 

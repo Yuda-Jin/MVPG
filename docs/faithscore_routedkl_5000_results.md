@@ -123,7 +123,7 @@
 
 - 最终检查点：`/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/checkpoint-004418-attempt-00005000`。
 - 完整指标及历史结果：[项目实验总表](../EXPERIMENT_RESULTS.md)。
-- 原始窗口JSON：[routing_windows.json](../output/faithscore_routedkl_continuation_setup_20261106/train/routing_windows.json)。
-- 完整终点评测：[results.json](../output/faithscore_routedkl_continuation_setup_20261106/evaluation/results.json)。
+- 原始窗口JSON：[routing_windows.json](../output/current/baseline/train/routing_windows.json)。
+- 完整终点评测：[results.json](../output/current/baseline/evaluation/results.json)。
 - 窗口JSON SHA256：`6820026f8d9e94303ab5ddedf28e5a0bb349724d8ef187923b957811bfbe78c5`。
 - 评测JSON SHA256：`4dc24b3c207fd69562fadcb472550a44b8ca297a83f2fb564321fb9d46790f0a`。

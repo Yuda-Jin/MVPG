@@ -22,7 +22,7 @@
 
 主结果只报告参考论文的10项指标：MMHal Score/Hal，AMBER CHAIR/Cover/Hal/Cog，ObjectHal CHAIRs/CHAIRi，POPE adversarial Accuracy/Precision。QA90 与平均回答长度保留为诊断信息。
 
-每个方法的输出目录只保留 `results.md`、`results.json`、`details/` 三个入口。全部阶段、数量、ID顺序、模型文件和评分产物核验通过后，才自动登记 `output/experiment_comparison/registry.json` 并同步项目根目录 `EXPERIMENT_RESULTS.md`。失败或未完成的分数不伪装成完整复现结果。训练更新数为未知，不创建虚假的 `online_state.json`，也不将评测内部编号解释为训练 step。
+每个方法的输出目录只保留 `results.md`、`results.json`、`details/` 三个入口。全部阶段、数量、ID顺序、模型文件和评分产物核验通过后，才自动登记 `output/evaluations/comparison/registry.json` 并同步项目根目录 `EXPERIMENT_RESULTS.md`。失败或未完成的分数不伪装成完整复现结果。训练更新数为未知，不创建虚假的 `online_state.json`，也不将评测内部编号解释为训练 step。
 
 下载入口：`run/download_released_baseline.py`；固定发布清单：`run/released_baselines.json`。重评入口：`run/evaluate_released_baseline.py`。加载官方 LoRA 时逐项核对全部发布张量，附加参数也必须匹配，发现缺失/形状错误就中止。
 
@@ -50,3 +50,5 @@
 | [IRIS](https://github.com/TAGI-AISafety/IRIS_ICML26) | 核心代码公开，未找到官方训练后模型下载链接 | 需要重建 warm-up 和迭代训练流程。 |
 
 不能因为仓库存在，就直接把对应论文数字标记为“本项目已复现”。
+
+当前代码已清理未启用的下载/重评草稿；上述脚本只存在于清理前提交`086ba00`，没有后台任务会执行。

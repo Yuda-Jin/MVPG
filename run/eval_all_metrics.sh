@@ -235,7 +235,7 @@ comparison_args=(--summary "$EVAL_ROOT/summary_$MODEL_SUFFIX.json" --run-id "$MO
     --method "${EXPERIMENT_METHOD:-claim_feedback}"
     --model "$(basename "$MODEL_BASE")" --judge "$GPT_MODEL"
     --evaluation-manifest "$LOG_DIR/manifest.json"
-    --output-dir "${COMPARISON_DIR:-./output/experiment_comparison}")
+    --output-dir "${COMPARISON_DIR:-./output/evaluations/comparison}")
 training_manifest="${TRAINING_MANIFEST:-}"
 if [[ -z "$training_manifest" && -f "$MODEL_LORA_BASE/trainer_state.json" ]]; then
     training_manifest="$MODEL_LORA_BASE/trainer_state.json"

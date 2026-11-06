@@ -141,7 +141,7 @@ qa90、POPE、AMBER 使用 batch 16；MMHal 和 Object HalBench 保留逐条推�
 汇总全部指标，`final_audit.json` 核对样本数、16 个阶段状态、适配器哈希和运行配置。
 MMHal 汇总脚本按惯例只打印两位小数；本文的 57.2917% 根据 96 条完整评分中的 55 条幻觉重新计算。
 
-本地留档在 `output/remote_sa1b_100step_20261102/`：
+本地留档在 `output/archive/experiments/remote_sa1b_100step_20261102/`：
 
 - `training-evidence.zip`：最终 LoRA、训练清单/逐步日志、固定反馈池、校准来源和运行配置。
 - `evaluation-evidence.zip`：完整回答、逐项评分、阶段日志与最终汇总。

@@ -208,7 +208,7 @@ def name_for(identity):
 
 def default_output(name):
     root = Path("/root/autodl-tmp/output") if Path("/root/autodl-tmp").is_dir() else REPO / "output"
-    return root / "benchmark_results" / name
+    return root / "evaluations" / "benchmark_results" / name
 
 
 def check_output(root):

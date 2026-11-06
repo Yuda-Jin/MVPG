@@ -505,8 +505,12 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             routing_window_start = continuation["start_counts"]["attempted"]
         elif saved_plan and saved_plan.get("routing_windows"):
             routing_window_start = saved_plan["routing_windows"]["start_attempt"]
+        elif not saved_plan and routed and budget_unit == "attempts":
+            routing_window_start = 0
     if routing_window_start is not None:
         if not routed or budget_unit != "attempts":
+            if saved_plan:
+                raise ValueError("Existing online output requires --resume and an unchanged protocol (routing windows differ)")
             raise ValueError("Routing windows require split_nll_kl and an attempt budget")
         if continuation and routing_window_start != continuation["start_counts"]["attempted"]:
             raise ValueError("Continuation routing windows must begin after the parent attempt count")
@@ -558,7 +562,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         _check_optimizer_state(optimizer_state, optimizer_settings, parameters, counts["updated"])
         optimizer.load_state_dict(optimizer_state)
     session = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
-    for name in ("steps.jsonl", "metrics.jsonl", "manifest.json", "training_metrics_summary.json"):
+    for name in ("steps.jsonl", "metrics.jsonl", "train.log", "manifest.json", "training_metrics_summary.json"):
         source = root / name
         if source.exists():
             archive = root / "recoveries" / session
@@ -812,8 +816,11 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                     checkpoint = _save_checkpoint(backend, root,
                         f"checkpoint-{counts['updated']:06d}{suffix}", steps_path, state(), optimizer)
                 if counts["attempted"] % log_every == 0:
+                    from .training_diagnostics import named_training_scalars
                     print(json.dumps({"attempt": attempt, "updated": counts["updated"],
                         "skipped": counts["skipped"], "reason": row["reason"],
+                        "update_branch": row.get("update_branch"),
+                        "losses": named_training_scalars(row),
                         "negative_claims": labels["-"], "elapsed_seconds": row["elapsed_seconds"]}), flush=True)
         # Seal even when the finite attempt budget ends short of the target.
         latest = json.loads((checkpoint / "online_state.json").read_text(encoding="utf-8"))

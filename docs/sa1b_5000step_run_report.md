@@ -60,13 +60,13 @@
 
 正负反馈同时出现的更新仅占2.52%；负反馈覆盖仍较稀疏。方向约束相关诊断的违例计数为0，但有限步更新后的NLL仍会向相反方向变化，不能据此宣称逐步损失或能力保持得到保证。正反馈更新前NLL的500步窗口均值从0.9067降至0.7914；这反映固定池内的训练变化，不能替代幻觉或通用能力评测。峰值显存分配约21.05 GiB、保留约24.04 GiB。
 
-曲线文件位于`output/remote_sa1b_5000step_20261102/training_curves.png`及同名PDF；原始指标及TensorBoard事件封存在证据包中。
+曲线文件位于`output/archive/experiments/remote_sa1b_5000step_20261102/training_curves.png`及同名PDF；原始指标及TensorBoard事件封存在证据包中。
 
 ## 实验对照与证据
 
-`output/experiment_comparison/comparison.md`及`registry.json`现在保留20行：18行论文参考、原100步已评测结果、此次5000步`trained_not_evaluated`记录。此次没有自动运行benchmark，5000步记录的评测指标全部为空；原100步成绩未作为5000步成绩使用。目前不能判断此次续训是否改善幻觉表现或保持通用能力。
+`output/evaluations/comparison/comparison.md`及`registry.json`现在保留20行：18行论文参考、原100步已评测结果、此次5000步`trained_not_evaluated`记录。此次没有自动运行benchmark，5000步记录的评测指标全部为空；原100步成绩未作为5000步成绩使用。目前不能判断此次续训是否改善幻觉表现或保持通用能力。
 
-本地证据目录：`output/remote_sa1b_5000step_20261102/`。
+本地证据目录：`output/archive/experiments/remote_sa1b_5000step_20261102/`。
 
 - `final_audit.json`：计数、每个检查点的恢复/张量核验、分支与损失统计。
 - `job_status.json`：作业起止时间、退出码及最终目标达成状态。

@@ -6,6 +6,8 @@ import json
 import math
 from pathlib import Path
 
+from .training_diagnostics import named_training_scalars
+
 
 def scalar_metrics(row, global_step, record_index):
     result = {"attempt": row["attempt"], "global_step": global_step,
@@ -26,6 +28,7 @@ class TrainingMetrics:
     def __init__(self, root, *, tensorboard=False):
         self.root = Path(root)
         self.handle = (self.root / "metrics.jsonl").open("x", encoding="utf-8")
+        self.log = (self.root / "train.log").open("x", encoding="utf-8")
         self.writer = None
         self.branches = Counter()
         self.counts = Counter(attempted=0, updated=0, skipped=0)
@@ -57,6 +60,7 @@ class TrainingMetrics:
                 self.writer = SummaryWriter(str(self.root / "tensorboard"))
             except ImportError as exc:
                 self.handle.close()
+                self.log.close()
                 raise RuntimeError("TensorBoard logging needs the tensorboard package") from exc
 
     def record(self, row, *, record_index):
@@ -80,6 +84,12 @@ class TrainingMetrics:
         flat = scalar_metrics(row, self.counts["updated"], record_index)
         self.handle.write(json.dumps(flat, allow_nan=False) + "\n")
         self.handle.flush()
+        self.log.write(json.dumps({"attempt": row["attempt"], "updated": self.counts["updated"],
+            "update_branch": row.get("update_branch", row.get("branch")),
+            "skipped": row["skipped"], "reason": row["reason"],
+            "negative_claims": row.get("negative_claims"),
+            "losses": named_training_scalars(row)}, allow_nan=False) + "\n")
+        self.log.flush()
         self.elapsed += row.get("elapsed_seconds", 0.0)
         if routing == "split_nll_kl":
             self._record_routed(row)
@@ -212,5 +222,6 @@ class TrainingMetrics:
 
     def close(self):
         self.handle.close()
+        self.log.close()
         if self.writer:
             self.writer.close()

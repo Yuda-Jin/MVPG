@@ -276,7 +276,7 @@ def _render(rows, labels, project_root):
         if notes:
             lines.append(f"- {_text(name(row))}：{_text(notes)}")
     lines.append("")
-    lines += ["## 更新方式", "", "评估完成并注册后会自动同步。手动导入已完成结果：", "", "```text", "python run/experiment_results.py --registry output/experiment_comparison/registry.json", "```", "", "仅根据已保存数据重新生成本表（不要求缓存目录存在）：", "", "```text", "python run/experiment_results.py", "```", ""]
+    lines += ["## 更新方式", "", "评估完成并注册后会自动同步。手动导入已完成结果：", "", "```text", "python run/experiment_results.py --registry output/evaluations/comparison/registry.json", "```", "", "仅根据已保存数据重新生成本表（不要求缓存目录存在）：", "", "```text", "python run/experiment_results.py", "```", ""]
     return "\n".join(lines)
 
 

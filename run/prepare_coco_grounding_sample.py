@@ -6,7 +6,7 @@ without downloading its images. No benchmark-overlap exclusion or training is
 performed. Example:
 
   python run/prepare_coco_grounding_sample.py --source C:/data/coco_raw \
-    --output output/grounding_calibration/coco1000/details/sample \
+    --output output/archive/research/grounding_calibration/coco1000/details/sample \
     --remote-image-root /root/autodl-tmp/data/coco_calibration_1000 --tar
 """
 from __future__ import annotations

@@ -72,7 +72,7 @@ python -m mvpg_run.claim_feedback train \
 原始精度数值、评测路径和来源哈希位于受Git管理的 `docs/experiment_results.json`，
 中文短名称和说明维护在 `docs/experiment_result_labels.json`。原始回答和大型缓存仍由Git忽略。
 
-默认的 `output/experiment_comparison` 登记成功后会自动刷新根目录总表。
+默认的 `output/evaluations/comparison` 登记成功后会自动刷新根目录总表。
 `run/evaluate_retention.py` 完成全部评测后也会自动登记，各检查点分别记录；
 不完整评测和仅训练的记录不会作为新成绩加入根表，已有历史记录不会因一次局部导入而消失。
 更换模型、裁判、检查点或评分结果时使用新实验ID，避免覆盖已有完整结果。
@@ -80,7 +80,7 @@ python -m mvpg_run.claim_feedback train \
 手动同步或重新生成总表：
 
 ```bash
-python run/experiment_results.py --registry output/experiment_comparison/registry.json
+python run/experiment_results.py --registry output/evaluations/comparison/registry.json
 python run/experiment_results.py
 ```
 
@@ -88,7 +88,7 @@ python run/experiment_results.py
 或同步生成的 `docs/experiment_results.json` 与 `EXPERIMENT_RESULTS.md`。
 工具不会自动连接服务器。生成表及精简数据受Git管理，`output/` 中缓存、原始回答和权重仍保持忽略。
 
-`output/experiment_comparison/comparison.md` 是人读表格，`registry.json` 保存完整数值和来源。
+`output/evaluations/comparison/comparison.md` 是人读表格，`registry.json` 保存完整数值和来源。
 论文固定数据位于受Git管理的 `run/reference_results/opa_dpo.json`，而输出表由程序维护。
 
 输出目录的对照表还保留所给PDF Table 2的18行、7B/13B及Qwen分组；根目录总表专门记录本项目实测。
@@ -107,7 +107,7 @@ python run/compare_experiments.py \
   --run-id claim7b_step500 --method claim_feedback/modulated \
   --model llava-v1.5-7b --judge deepseek-flash \
   --training-manifest /path/to/checkpoint-000500/trainer_state.json \
-  --output-dir output/experiment_comparison
+  --output-dir output/evaluations/comparison
 ```
 
 相同ID用于更新同一实验，原有其他实验会保留。裁判或协议变化需要新ID；
@@ -121,7 +121,7 @@ python run/compare_experiments.py \
   --run-id claim7b_train5000 --method claim_feedback --model llava-v1.5-7b \
   --training-data 'SA1B fixed 256-record feedback pool' \
   --feedback-source 'DiscoSG + FGCLIP' \
-  --output-dir output/experiment_comparison
+  --output-dir output/evaluations/comparison
 ```
 
 这类记录的裁判为 `not_evaluated`，指标留空，状态区分训练中与训练完成未评测。

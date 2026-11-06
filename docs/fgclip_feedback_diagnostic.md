@@ -146,7 +146,7 @@ python -m mvpg_run.claim_feedback.diagnostics analyze \
 - 已实现独立的 `prepare / judge / score / analyze`，没有改动当前训练阈值或损失。
 - 统计、裁判传输/续跑、既有来源对齐和解析器回归检查共 **144 项通过**；测试使用模拟传输，没有真实裁判调用。
 - 从封存训练证据提取既有 256 图的 2,731 个候选，准备了 **1,189 个可定位对象单元**：446 dev、743 test；250 张图有候选，6 张图没有可用对象单元。这里的 dev/test 只是回顾性流程分割。
-- 文件位于 `output/feedback_diagnostic_pilot_20261102/`，含 `cases.jsonl`、`cases.jsonl.prepare.json` 和 `preparation_status.json`。保留原云端图片字段；本地只检查分割与数据准备，在实际有图的主机重新准备并核对路径后才能做视觉标注。
+- 文件位于 `output/archive/research/feedback_diagnostic_pilot_20261102/`，含 `cases.jsonl`、`cases.jsonl.prepare.json` 和 `preparation_status.json`。保留原云端图片字段；本地只检查分割与数据准备，在实际有图的主机重新准备并核对路径后才能做视觉标注。
 - **尚未调用视觉裁判、重跑 FG-CLIP 或获得该补充实验性能结果。**
 
 参考 [AMBER 官方仓库](https://github.com/junyangwang0410/AMBER)的存在性、属性、关系划分和生成/判别评估区分；本实验借鉴其评估维度，不把 LLM 银标说成 AMBER 官方标签。

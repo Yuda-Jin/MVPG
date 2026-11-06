@@ -33,7 +33,7 @@ MMHal由96条原始裁判评分重算，保留原始精度。ObjectHal采用本�
 - 裁判为deepseek-flash，thinking关闭；相关分数不能直接视为参考论文的GPT-4结果。
 - 这里只比较两个已训练检查点，尚无同协议未训练底模对照，也未量化裁判重复评分波动。
 - 评测时间（北京时间）：2026-11-03 00:22:33至2026-11-03 01:41:54。
-- 实验对照表：output/experiment_comparison/comparison.md；仅展示相同十项指标。
+- 实验对照表：output/evaluations/comparison/comparison.md；仅展示相同十项指标。
 - 原始回答、评分及完整数值保存在本次evaluation-evidence.zip与evaluation_audit.json，用于复核。
 - 证据包SHA256：`53281b995cf2b05453049b0855a9a7614b634dca867620decdc1c66c7edbac31`。
 - 权重SHA256：`9f2c26286db77d8b63f808bcc2609d8ead5cdc993b9862f56d3f822c88327347`。

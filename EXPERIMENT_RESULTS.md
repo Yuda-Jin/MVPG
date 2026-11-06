@@ -75,16 +75,16 @@
 
 | 实验 | 完整ID | 原始结果文件 | 检查点目录名 | 结果SHA256前12位 |
 | --- | --- | --- | --- | --- |
-| C00 · 原始7B | `faithscore_coco7b_online_retention_step0_20261104` | [打开结果文件](<output/faithscore_retention_20261104/results.json>) | checkpoint-000000 | ef173b62a7f1 |
-| C01 · 初版NLL 500步 | `faithscore_coco7b_online_retention_step500_20261104` | [打开结果文件](<output/faithscore_retention_20261104/results.json>) | checkpoint-000500 | ef173b62a7f1 |
-| C02 · 初版NLL 1000步 | `faithscore_coco7b_online_retention_step1000_20261104` | [打开结果文件](<output/faithscore_retention_20261104/results.json>) | checkpoint-001000 | ef173b62a7f1 |
-| C03 · AdamW NLL 500步 | `faithscore_coco7b_adamw_lr002_cap01_stopped_step500_20261105` | [打开结果文件](<output/faithscore_adamw_setup_20261104/evaluation_stopped_latest/results.json>) | checkpoint-000500 | 2f976f977885 |
-| C04 · 确定命题NLL | `faithscore_canonical_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/faithscore_canonical_setup_20261105/evaluation/results.json>) | checkpoint-000471-attempt-00001000 | c76ec65f92c6 |
-| C05 · 混合回答正token KL | `faithscore_positivekl_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/faithscore_positivekl_setup_20261105/evaluation/results.json>) | checkpoint-000713-attempt-00001000 | 7aa280d65d04 |
-| C06 · 回答分流NLL/KL | `faithscore_routedkl_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/faithscore_routedkl_setup_20261105/evaluation/results.json>) | checkpoint-000943-attempt-00001000 | 1d36a9bd55b9 |
-| C07 · 分流续训至5000次 | `faithscore_routedkl_coco7b_5000attempt_20261106_final_eval` | [打开结果文件](<output/faithscore_routedkl_continuation_setup_20261106/evaluation/results.json>) | checkpoint-004418-attempt-00005000 | 4dc24b3c207f |
-| S01 · SA1B 100步 | `sa1b7b_modulated_100step_seed42_deepseekflash` | [打开结果文件](<output/remote_sa1b_100step_20261102/evaluation_artifacts/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json>) | — | 37b6e5179b35 |
-| S02 · SA1B 5000步 | `sa1b7b_modulated_5000step_seed42_deepseekflash` | [打开结果文件](<output/benchmark_results/llava7b_step5000/details/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json>) | — | 68ad170439e8 |
+| C00 · 原始7B | `faithscore_coco7b_online_retention_step0_20261104` | [打开结果文件](<output/archive/experiments/faithscore_retention_20261104/results.json>) | checkpoint-000000 | ef173b62a7f1 |
+| C01 · 初版NLL 500步 | `faithscore_coco7b_online_retention_step500_20261104` | [打开结果文件](<output/archive/experiments/faithscore_retention_20261104/results.json>) | checkpoint-000500 | ef173b62a7f1 |
+| C02 · 初版NLL 1000步 | `faithscore_coco7b_online_retention_step1000_20261104` | [打开结果文件](<output/archive/experiments/faithscore_retention_20261104/results.json>) | checkpoint-001000 | ef173b62a7f1 |
+| C03 · AdamW NLL 500步 | `faithscore_coco7b_adamw_lr002_cap01_stopped_step500_20261105` | [打开结果文件](<output/archive/experiments/faithscore_adamw_setup_20261104/evaluation_stopped_latest/results.json>) | checkpoint-000500 | 2f976f977885 |
+| C04 · 确定命题NLL | `faithscore_canonical_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/archive/experiments/faithscore_canonical_setup_20261105/evaluation/results.json>) | checkpoint-000471-attempt-00001000 | c76ec65f92c6 |
+| C05 · 混合回答正token KL | `faithscore_positivekl_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/archive/experiments/faithscore_positivekl_setup_20261105/evaluation/results.json>) | checkpoint-000713-attempt-00001000 | 7aa280d65d04 |
+| C06 · 回答分流NLL/KL | `faithscore_routedkl_coco7b_1000attempt_20261105_final_eval` | [打开结果文件](<output/current/parent1000/evaluation/results.json>) | checkpoint-000943-attempt-00001000 | 1d36a9bd55b9 |
+| C07 · 分流续训至5000次 | `faithscore_routedkl_coco7b_5000attempt_20261106_final_eval` | [打开结果文件](<output/current/baseline/evaluation/results.json>) | checkpoint-004418-attempt-00005000 | 4dc24b3c207f |
+| S01 · SA1B 100步 | `sa1b7b_modulated_100step_seed42_deepseekflash` | [打开结果文件](<output/archive/experiments/remote_sa1b_100step_20261102/evaluation_artifacts/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json>) | — | 37b6e5179b35 |
+| S02 · SA1B 5000步 | `sa1b7b_modulated_5000step_seed42_deepseekflash` | [打开结果文件](<output/evaluations/benchmark_results/llava7b_step5000/details/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json>) | — | 68ad170439e8 |
 
 - C00 · 原始7B：保留一次基线记录；后续实验引用该历史基线，不冒充每轮重新评估。
 - C01 · 初版NLL 500步：初版训练的第500次有效更新检查点；不确定候选尚未统一转为确定命题核验。
@@ -102,7 +102,7 @@
 评估完成并注册后会自动同步。手动导入已完成结果：
 
 ```text
-python run/experiment_results.py --registry output/experiment_comparison/registry.json
+python run/experiment_results.py --registry output/evaluations/comparison/registry.json
 ```
 
 仅根据已保存数据重新生成本表（不要求缓存目录存在）：

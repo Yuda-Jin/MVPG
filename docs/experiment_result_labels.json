@@ -6,23 +6,25 @@
       "group": "SA1B：早期反馈方案",
       "training_summary": "SA1B；正负NLL与梯度调制；lr=0.001，更新范数上限=0.001；100次有效更新。",
       "notes": "早期反馈与训练数据均不同于COCO/FaithScore；MMHal采用96条原始review重算的精确值。",
-      "local_results": "output/remote_sa1b_100step_20261102/evaluation_artifacts/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json",
-      "local_results_sha256": "37b6e5179b35e8893dfb438df3ac049819caba8d572d51dc7b31903022616411"
+      "local_results": "output/archive/experiments/remote_sa1b_100step_20261102/evaluation_artifacts/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json",
+      "local_results_sha256": "37b6e5179b35e8893dfb438df3ac049819caba8d572d51dc7b31903022616411",
+      "original_local_results": "output/remote_sa1b_100step_20261102/evaluation_artifacts/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json"
     },
     "sa1b7b_modulated_5000step_seed42_deepseekflash": {
       "label": "S02 · SA1B 5000步",
       "group": "SA1B：早期反馈方案",
       "training_summary": "SA1B；正负NLL与梯度调制；lr=0.001，更新范数上限=0.001；5000次有效更新。",
       "notes": "早期反馈与训练数据均不同于COCO/FaithScore；MMHal采用96条原始review重算的精确值。",
-      "local_results": "output/benchmark_results/llava7b_step5000/details/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json",
-      "local_results_sha256": "68ad170439e8de5ded8f30de6e0adbd45d1434b7501bee8f3f2231942222924f"
+      "local_results": "output/evaluations/benchmark_results/llava7b_step5000/details/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json",
+      "local_results_sha256": "68ad170439e8de5ded8f30de6e0adbd45d1434b7501bee8f3f2231942222924f",
+      "original_local_results": "output/benchmark_results/llava7b_step5000/details/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json"
     },
     "faithscore_coco7b_online_retention_step0_20261104": {
       "label": "C00 · 原始7B",
       "group": "COCO：FaithScore实验",
       "training_summary": "原始LLaVA-v1.5-7B，零作用LoRA，未训练。",
       "notes": "保留一次基线记录；后续实验引用该历史基线，不冒充每轮重新评估。",
-      "local_results": "output/faithscore_retention_20261104/results.json",
+      "local_results": "output/archive/experiments/faithscore_retention_20261104/results.json",
       "local_results_sha256": "ef173b62a7f1425be3234291b8db232223f344de24037032eb9305fa349db62f",
       "response_lengths": {
         "qa": {
@@ -55,14 +57,15 @@
           "mean_characters": 558.2466666666667,
           "empty_answers": 0
         }
-      }
+      },
+      "original_local_results": "output/faithscore_retention_20261104/results.json"
     },
     "faithscore_coco7b_online_retention_step500_20261104": {
       "label": "C01 · 初版NLL 500步",
       "group": "COCO：FaithScore实验",
       "training_summary": "COCO 5000张图片池；冻结FaithScore 13B；手工无动量SGD，lr=0.001，更新范数上限=0.001；正负NLL与调制。",
       "notes": "初版训练的第500次有效更新检查点；不确定候选尚未统一转为确定命题核验。",
-      "local_results": "output/faithscore_retention_20261104/results.json",
+      "local_results": "output/archive/experiments/faithscore_retention_20261104/results.json",
       "local_results_sha256": "ef173b62a7f1425be3234291b8db232223f344de24037032eb9305fa349db62f",
       "response_lengths": {
         "qa": {
@@ -95,14 +98,15 @@
           "mean_characters": 561.3866666666667,
           "empty_answers": 0
         }
-      }
+      },
+      "original_local_results": "output/faithscore_retention_20261104/results.json"
     },
     "faithscore_coco7b_online_retention_step1000_20261104": {
       "label": "C02 · 初版NLL 1000步",
       "group": "COCO：FaithScore实验",
       "training_summary": "COCO 5000张图片池；冻结FaithScore 13B；手工无动量SGD，lr=0.001，更新范数上限=0.001；正负NLL与调制。",
       "notes": "与C01为同一训练轨迹的不同检查点，不是独立重复实验。",
-      "local_results": "output/faithscore_retention_20261104/results.json",
+      "local_results": "output/archive/experiments/faithscore_retention_20261104/results.json",
       "local_results_sha256": "ef173b62a7f1425be3234291b8db232223f344de24037032eb9305fa349db62f",
       "response_lengths": {
         "qa": {
@@ -135,14 +139,15 @@
           "mean_characters": 561.6666666666666,
           "empty_answers": 0
         }
-      }
+      },
+      "original_local_results": "output/faithscore_retention_20261104/results.json"
     },
     "faithscore_coco7b_adamw_lr002_cap01_stopped_step500_20261105": {
       "label": "C03 · AdamW NLL 500步",
       "group": "COCO：FaithScore实验",
       "training_summary": "同一原始零步LoRA起点；AdamW，lr=0.002，更新范数上限=0.01；正负NLL与调制；全正回答跳过。",
       "notes": "提前停止后评估已封存的500步检查点；不能把停训时849次总更新算到这个检查点。",
-      "local_results": "output/faithscore_adamw_setup_20261104/evaluation_stopped_latest/results.json",
+      "local_results": "output/archive/experiments/faithscore_adamw_setup_20261104/evaluation_stopped_latest/results.json",
       "local_results_sha256": "2f976f97788517d9a88e942b875df63c533a28cd2730dedfbfc27c0bbf080e31",
       "response_lengths": {
         "qa": {
@@ -175,14 +180,15 @@
           "mean_characters": 493.68333333333334,
           "empty_answers": 0
         }
-      }
+      },
+      "original_local_results": "output/faithscore_adamw_setup_20261104/evaluation_stopped_latest/results.json"
     },
     "faithscore_canonical_coco7b_1000attempt_20261105_final_eval": {
       "label": "C04 · 确定命题NLL",
       "group": "COCO：FaithScore实验",
       "training_summary": "1000次图片推理；不确定候选按确定命题核验；正负NLL与调制；全正回答跳过；AdamW lr=0.002，更新范数上限=0.01。",
       "notes": "471次纠错更新；与C05/C06匹配图片推理预算、图片池、核心纠错超参数和评测口径。",
-      "local_results": "output/faithscore_canonical_setup_20261105/evaluation/results.json",
+      "local_results": "output/archive/experiments/faithscore_canonical_setup_20261105/evaluation/results.json",
       "local_results_sha256": "c76ec65f92c626773bb30349a1fec3fb8b54ae3ccbd7f9e941717bf0d3555d66",
       "response_lengths": {
         "qa": {
@@ -215,14 +221,15 @@
           "mean_characters": 461.74,
           "empty_answers": 0
         }
-      }
+      },
+      "original_local_results": "output/faithscore_canonical_setup_20261105/evaluation/results.json"
     },
     "faithscore_positivekl_coco7b_1000attempt_20261105_final_eval": {
       "label": "C05 · 混合回答正token KL",
       "group": "COCO：FaithScore实验",
       "training_summary": "1000次图片推理；含负声明回答采用正token KL+负token NLL上升与调制；KL(冻结原模型||学生)，系数=1；全正回答跳过；AdamW lr=0.002，上限=0.01。",
       "notes": "713次含负回答更新；KL替换正token NLL，不是额外叠加NLL。",
-      "local_results": "output/faithscore_positivekl_setup_20261105/evaluation/results.json",
+      "local_results": "output/archive/experiments/faithscore_positivekl_setup_20261105/evaluation/results.json",
       "local_results_sha256": "7aa280d65d047d23ce2c07e51e3f1c451e2715e44554c1a1c0f1a04c4ffd6269",
       "response_lengths": {
         "qa": {
@@ -255,14 +262,15 @@
           "mean_characters": 548.1,
           "empty_answers": 0
         }
-      }
+      },
+      "original_local_results": "output/faithscore_positivekl_setup_20261105/evaluation/results.json"
     },
     "faithscore_routedkl_coco7b_1000attempt_20261105_final_eval": {
       "label": "C06 · 回答分流NLL/KL",
       "group": "COCO：FaithScore实验",
       "training_summary": "1000次图片推理；含负声明用正负NLL与调制；全正回答用KL(冻结原模型||学生)，系数=0.1，KL实际更新上限=0.001；纠错AdamW lr=0.002，上限=0.01。",
       "notes": "943次总更新=547次纠错+396次KL保留；两分支共享参数和AdamW状态。",
-      "local_results": "output/faithscore_routedkl_setup_20261105/evaluation/results.json",
+      "local_results": "output/current/parent1000/evaluation/results.json",
       "local_results_sha256": "1d36a9bd55b91c8a2009d4a07a16a9e56dc6ae6de4285caa7649c68a87883079",
       "response_lengths": {
         "qa": {
@@ -295,14 +303,15 @@
           "mean_characters": 486.63666666666666,
           "empty_answers": 0
         }
-      }
+      },
+      "original_local_results": "output/faithscore_routedkl_setup_20261105/evaluation/results.json"
     },
     "faithscore_routedkl_coco7b_5000attempt_20261106_final_eval": {
       "label": "C07 · 分流续训至5000次",
       "group": "COCO：FaithScore实验",
       "training_summary": "从C06的1000次推理/943次更新检查点恢复权重、AdamW状态和随机状态，继续到累计5000次推理；保持lr=0.002、纠错上限=0.01、KL系数=0.1与KL上限=0.001。",
       "notes": "从C06继续至累计5000次推理；新增4000次=807次纠错+2668次KL+525次跳过；累计4418次总更新=1354次纠错+3064次KL。百次窗口仅统计1001—5000次。",
-      "local_results": "output/faithscore_routedkl_continuation_setup_20261106/evaluation/results.json",
+      "local_results": "output/current/baseline/evaluation/results.json",
       "local_results_sha256": "4dc24b3c207fd69562fadcb472550a44b8ca297a83f2fb564321fb9d46790f0a",
       "response_lengths": {
         "qa": {
@@ -335,7 +344,8 @@
           "mean_characters": 514.4833333333333,
           "empty_answers": 0
         }
-      }
+      },
+      "original_local_results": "output/faithscore_routedkl_continuation_setup_20261106/evaluation/results.json"
     }
   }
 }
