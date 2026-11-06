@@ -16,6 +16,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from typing import Any
 
 SCOPE = {'qa': 90, 'mmhal': 96, 'pope_adversarial': 3000,
@@ -182,6 +183,36 @@ def verify_file(path, expected):
     return hashlib.sha1(f'blob {len(content)}\0'.encode() + content).hexdigest() == oid
 
 
+def retryable_download_error(error):
+    from requests.exceptions import ChunkedEncodingError, ConnectionError, Timeout
+    # Hub metadata failures can wrap the underlying transport error.
+    for _ in range(4):
+        status = getattr(getattr(error, 'response', None), 'status_code', None)
+        if status is not None:
+            return status == 429 or 500 <= status < 600
+        if isinstance(error, (ChunkedEncodingError, ConnectionError, Timeout)):
+            return True
+        error = error.__cause__
+        if error is None:
+            return False
+    return False
+
+
+def download_with_retry(download, *, max_attempts=5, sleep_fn=time.sleep, **kwargs):
+    """Resume the same pinned Hub file after transient transport failures only."""
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return download(**kwargs)
+        except Exception as exc:
+            if attempt == max_attempts or not retryable_download_error(exc):
+                raise
+            delay = min(2 ** attempt, 30)
+            print(f"Retry download {kwargs['repo_id']}/{kwargs['filename']}: "
+                  f"{type(exc).__name__}, attempt {attempt + 1}/{max_attempts} "
+                  f"after {delay}s; keeping partial bytes", flush=True)
+            sleep_fn(delay)
+
+
 def prepare_component(component, cache_root, *, endpoint=None):
     """Verify adopted cache files and all downloads against pinned Hub metadata."""
     component = copy.deepcopy(component)
@@ -216,7 +247,8 @@ def prepare_component(component, cache_root, *, endpoint=None):
                 if shutil.disk_usage(destination).free < needed + 5 * 1024**3:
                     raise OSError('Insufficient data-disk space; no existing model cache was deleted.')
                 from huggingface_hub import hf_hub_download
-                downloaded = hf_hub_download(component['repo_id'], item['path'], revision=revision,
+                downloaded = download_with_retry(hf_hub_download,
+                    repo_id=component['repo_id'], filename=item['path'], revision=revision,
                     local_dir=str(destination), local_dir_use_symlinks=False, token=False,
                     endpoint=endpoint or os.getenv('HF_ENDPOINT') or 'https://huggingface.co',
                     resume_download=True)

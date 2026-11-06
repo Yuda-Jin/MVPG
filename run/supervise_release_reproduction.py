@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, ExitStack
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,25 @@ from mvpg_run.comparison_reproduction import atomic_json,read_json
 from run.evaluate_checkpoint import run_lock
 
 
+@contextmanager
+def supervisor_lock(directory, *, wait=False):
+    """An optional recovery pass waits outside the active supervisor's lock."""
+    announced = False
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(run_lock(directory))
+                break
+            except ValueError:
+                if not wait:
+                    raise
+                if not announced:
+                    print('Waiting for the active comparison supervisor to finish before resuming unfinished jobs.', flush=True)
+                    announced = True
+                time.sleep(30)
+        yield
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output-dir',type=Path,required=True)
@@ -23,10 +43,11 @@ def main(argv=None):
     p.add_argument('--qwen-env',type=Path,default=Path('/root/autodl-tmp/envs/mvpg-qwen-release'))
     p.add_argument('--env-file',type=Path,default=REPO/'.env')
     p.add_argument('--endpoint',default='https://hf-mirror.com')
+    p.add_argument('--wait',action='store_true',help='Wait for an active supervisor, then resume unfinished jobs once.')
     args=p.parse_args(argv)
     root=args.output_dir.resolve();details=root/'details';details.mkdir(parents=True,exist_ok=True)
     supervisor=details/'supervisor';supervisor.mkdir(exist_ok=True)
-    with run_lock(supervisor):
+    with supervisor_lock(supervisor, wait=args.wait):
         if not (details/'plan.json').is_file():raise ValueError('Prepare the comparison plan first.')
         status=supervisor/'status.json'
         atomic_json(status,{'status':'starting','pid':os.getpid(),'started_at_unix':time.time()})

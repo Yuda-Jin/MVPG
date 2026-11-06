@@ -8,6 +8,53 @@ import pytest
 from mvpg_run import comparison_reproduction as cr
 
 
+def test_chunked_download_retries_preserve_pin_and_resume_options():
+    from requests.exceptions import ChunkedEncodingError
+    calls=[]; delays=[]
+    def download(**kwargs):
+        calls.append(kwargs)
+        if len(calls)<3:raise ChunkedEncodingError('truncated stream')
+        return '/cache/model.bin'
+    options={'repo_id':'test/model','filename':'model.bin','revision':'a'*40,
+             'resume_download':True,'token':False}
+    assert cr.download_with_retry(download,sleep_fn=delays.append,**options)=='/cache/model.bin'
+    assert calls==[options]*3 and delays==[2,4]
+
+
+@pytest.mark.parametrize('status',[401,403,404])
+def test_permanent_hub_error_is_not_retried(status):
+    from requests import Response
+    from requests.exceptions import HTTPError
+    response=Response();response.status_code=status
+    calls=[]
+    def download(**kwargs):
+        calls.append(kwargs);raise HTTPError('permanent',response=response)
+    with pytest.raises(HTTPError):
+        cr.download_with_retry(download,sleep_fn=lambda _:pytest.fail('unexpected retry'),
+                               repo_id='test/model',filename='model.bin')
+    assert len(calls)==1
+
+
+def test_repeated_network_failure_has_bounded_attempts():
+    from requests.exceptions import ConnectionError
+    calls=[]
+    def download(**kwargs):
+        calls.append(kwargs);raise ConnectionError('offline')
+    with pytest.raises(ConnectionError):
+        cr.download_with_retry(download,max_attempts=3,sleep_fn=lambda _:None,
+                               repo_id='test/model',filename='model.bin')
+    assert len(calls)==3
+
+
+@pytest.mark.parametrize('status',[429,503])
+def test_retryable_hub_http_status(status):
+    from requests import Response
+    from requests.exceptions import HTTPError
+    response=Response();response.status_code=status
+    assert cr.retryable_download_error(HTTPError('temporary',response=response))
+    assert not cr.retryable_download_error(ValueError('checksum mismatch'))
+
+
 def fixture_table(tmp_path):
     headers=['Base Model','Algorithm','Variant','Data Size','Data Unit','Feedback',*cr.METRICS,
              'Result Source','Source URL','Source Table','Evaluation Judge','Base Match','Notes','Source Path']

@@ -29,6 +29,8 @@ Qwen使用独立环境`/root/autodl-tmp/envs/mvpg-qwen-release`，固定Transfor
 4. `run/evaluate_released_model.py`：每个模型12阶段生成/评分，按输入、权重和产物校验值恢复。全部阶段成功且11项指标有效才登记结果，不伪造训练step。
 5. 每任务结束即更新服务器`results.csv`。失败任务指标保持空白并记录日志；不会因下载或加载失败改用论文分数冒充复现。不同模型的裁判、问题/图像和评分实现必须一致才允许进入同一重评组。
 
+网络中断、超时、HTTP429/5xx按同一固定版本断点续传，单文件最多尝试五次并记录重试。权限或不存在等HTTP错误、校验失败不做网络重试。保留未完成下载；恢复队列不重复已完成模型的评测。
+
 云端入口：`/root/autodl-tmp/output/released_baseline_reproduction_20261106/`。
 
 ```text
@@ -49,5 +51,7 @@ python run/supervise_release_reproduction.py --output-dir /root/autodl-tmp/outpu
 ```
 
 恢复失败或未完成任务：保持参数、代码、裁判和数据一致，重复以上命令；已完成任务重新核对身份，阶段产物一致时复用。模型文件或评测代码发生变化时应使用新评测目录，不能沿用旧分数。单项调试可用`run/reproduce_comparison.py run --output-dir ... --jobs <job_id>`。
+
+若当前监督进程仍在运行，可以添加`--wait`启动一次恢复程序。它先等待监督锁释放，再恢复未完成任务，不另起并行GPU任务，也不重复已完成模型；不是无限循环重跑。
 
 本地`paper`下的新CSV是已同步快照；运行中的权威结果位于云端，查询进度或结束时同步下载，不声称云端自动写入未挂载的本地OneDrive目录。论文原报行与DeepSeek重评行的来源字段必须保留，不能对整张混合表直接进行“统一协议”排名。
