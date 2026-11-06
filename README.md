@@ -6,6 +6,7 @@
 - [当前实验结果](output/current/baseline/results.md)与[全部实验对照](EXPERIMENT_RESULTS.md)
 - [每百次推理的纠错次数与loss曲线](output/current/baseline/training_diagnostics/routing_windows.md)
 - [事实判别器选型](output/verifiers/selection/results.md)
+- [MLLM 幻觉缓解对比方法与近期工作清单](docs/comparison_method_plan.md)
 - [输出目录入口](output/README.md)
 
 已将未开展的对比方法重评实现移出当前代码，研究记录仍在docs，代码可从清理前提交`086ba00`恢复。全部幻觉benchmark脚本、标注、模型缓存与续训检查点保留。本次不启动学生训练或对比方法补实验。
