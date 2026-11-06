@@ -1,0 +1,53 @@
+# 官方权重重评与独立成绩表
+
+本流程只加载已核实的公开参数，重新执行当前五套benchmark，不重新训练论文方法。
+
+## 表格与备份
+
+- 原论文表：`paper/MLLM幻觉缓解_实验对比.csv`，保留用户编辑，不由重评脚本覆盖。
+- 已备份原表：`paper/archive/comparison_tables/20261106_180019/MLLM幻觉缓解_实验对比.csv`，同目录记录原文件SHA256。
+- 新成绩表：`paper/MLLM幻觉缓解_复现成绩.csv`。11个官方模型任务完成前指标为空；无已核实参数的参考行复制原论文值，标记`paper_reported_fallback / paper_only`，保留原裁判与出处。
+- 已有OURS7B的5000次完整终点评测另标`existing_completed_ours`；13B/Qwen的OURS仍为空，不创建虚假结果。
+
+本轮评测8个训练后模型：OPA-DPO的LLaVA7B/13B，HALVA的LLaVA7B/13B，RLAIF-V的LLaVA7B，以及SENTINEL的LLaVA7B/13B/Qwen2.5-VL7B。另重评三个原始底模，共11项GPU任务。LVLM-OnPolicy作者虽有迭代适配器，但最终参数身份未核实，因此同TARS、VES-RFT、MISP-DPO、SCAPO、OPPO按原文回填，不将其标记成复现。
+
+## 评测协议
+
+QA90、MMHal96、POPE adversarial3000、AMBER生成1004、ObjectHal300；11个表头指标及回答长度均记录。沿用项目`.env`中的当前DeepSeek裁判，三个LLM评分程序、标注文件及图片字节均做指纹。LLaVA使用原`llava_v1`模板、方形补边、BF16、贪心生成；Qwen组使用其原生模板与视觉处理器，组内统一，不伪装成相同架构。生成预算为1024 tokens，POPE为64；QA/POPE/AMBER批量16，MMHal/ObjectHal单例，与既有评估安排一致。
+
+每个公开模型固定Hub revision，下载时校验LFS SHA256或小文件Git blob ID；进入加载前再记录全部文件SHA256。LLaVA先装载CLIP再加载OPA-DPO视觉LoRA；HALVA/SENTINEL的附加非LoRA参数必须加载。RLAIF-V整模在视觉塔构建后重新加载完整分片，避免延迟初始化漏掉其视觉权重。张量键、形状或覆盖不符即失败，不能静默测成原模型。
+
+SENTINEL的LLaVA配置由较新版PEFT导出。旧环境仅对明确未启用的六个字段做兼容转换，并在加载审计中记录；不修改下载的配置或参数字节，遇到启用的新功能或未知字段立即失败。首次预检修复后，未完成的首个评测已归档并重新启动，避免运行代码与协议指纹不一致。
+
+Qwen使用独立环境`/root/autodl-tmp/envs/mvpg-qwen-release`，固定Transformers4.51.3、PEFT0.15.2、Accelerate1.6.0，并复用现有PyTorch；不升级原训练环境。所有新缓存及日志放数据盘。
+
+## 自动程序
+
+1. `run/released_baselines.json`：11项任务的固定发布清单；不扫描猜测作者账号下的其他权重。
+2. `run/reproduce_comparison.py prepare`：冻结原表快照，建立新表和任务计划；有权重清空待评测指标，无权重复制原报，OURS单独处理。
+3. `run/supervise_release_reproduction.py`：在独立环境准备Qwen依赖，同时串行评测LLaVA，之后评测Qwen。GPU一次只执行一个任务。
+4. `run/evaluate_released_model.py`：每个模型12阶段生成/评分，按输入、权重和产物校验值恢复。全部阶段成功且11项指标有效才登记结果，不伪造训练step。
+5. 每任务结束即更新服务器`results.csv`。失败任务指标保持空白并记录日志；不会因下载或加载失败改用论文分数冒充复现。不同模型的裁判、问题/图像和评分实现必须一致才允许进入同一重评组。
+
+云端入口：`/root/autodl-tmp/output/released_baseline_reproduction_20261106/`。
+
+```text
+results.csv                      新成绩主表
+results.md                       任务状态入口
+details/plan.json                可恢复的完整任务计划
+details/job_status.json          每项任务的下载/评测/完成/失败状态
+details/specs/                   实际加载的固定模型配置及参数身份
+details/evaluations/<model_id>/  每模型results.json/md与12阶段details
+details/logs/                    每项任务日志
+details/supervisor/              队列与独立Qwen环境日志
+```
+
+启动已经准备好的队列：
+
+```text
+python run/supervise_release_reproduction.py --output-dir /root/autodl-tmp/output/released_baseline_reproduction_20261106
+```
+
+恢复失败或未完成任务：保持参数、代码、裁判和数据一致，重复以上命令；已完成任务重新核对身份，阶段产物一致时复用。模型文件或评测代码发生变化时应使用新评测目录，不能沿用旧分数。单项调试可用`run/reproduce_comparison.py run --output-dir ... --jobs <job_id>`。
+
+本地`paper`下的新CSV是已同步快照；运行中的权威结果位于云端，查询进度或结束时同步下载，不声称云端自动写入未挂载的本地OneDrive目录。论文原报行与DeepSeek重评行的来源字段必须保留，不能对整张混合表直接进行“统一协议”排名。

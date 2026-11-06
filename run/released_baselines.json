@@ -1,0 +1,1641 @@
+{
+  "schema": "released_baselines_manifest_v1",
+  "verified_date": "2026-11-06",
+  "policy": "Only verified official model artifacts; no training; unavailable or unverified final weights use explicitly labelled paper-reported rows.",
+  "jobs": [
+    {
+      "id": "base_llava15_7b",
+      "algorithm": "Base",
+      "base_model": {
+        "repo_id": "liuhaotian/llava-v1.5-7b",
+        "revision": "4481d270cc22fd5c4d1bb5df129622006ccd9234",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1161,
+            "sha256": null,
+            "git_blob_sha1": "0ce10a15ac0e34d9f7c25f598e6a237d88b99a46"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 124,
+            "sha256": null,
+            "git_blob_sha1": "0a2211d8cb8868624f2556fe27d138585e151fea"
+          },
+          {
+            "path": "pytorch_model-00001-of-00002.bin",
+            "size": 9976634558,
+            "sha256": "492fdfa63cf314097d99da81a3586d54a97adc1471a0ae0535f5caa269b86314",
+            "git_blob_sha1": "5cc87dfff58e36c1b04a5dd64aa669ed88dd5167"
+          },
+          {
+            "path": "pytorch_model-00002-of-00002.bin",
+            "size": 3542276251,
+            "sha256": "c0eb94eb3fa578a4c63567f2eca6b0acf6a44a891c257aca0df88ffa891de72e",
+            "git_blob_sha1": "220c3d95d4ae7681650d330bfa306dc9d4742adf"
+          },
+          {
+            "path": "pytorch_model.bin.index.json",
+            "size": 27068,
+            "sha256": null,
+            "git_blob_sha1": "239de7c61647372780b7546a8df572ed42f7fc57"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 749,
+            "sha256": null,
+            "git_blob_sha1": "740756b4bef305e27d0bb4d2e1a40dd8847797f7"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/llava-v1.5-7b"
+        ]
+      },
+      "release": null,
+      "backend": "llava15",
+      "dtype": "bfloat16",
+      "load_options": {},
+      "vision_model": {
+        "repo_id": "openai/clip-vit-large-patch14-336",
+        "revision": "ce19dc912ca5cd21c8a653c79e251e808ccabcd1",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 4757,
+            "sha256": null,
+            "git_blob_sha1": "e9c5a5dc325b017eda0b6e802f79283a1f68bf27"
+          },
+          {
+            "path": "merges.txt",
+            "size": 524657,
+            "sha256": null,
+            "git_blob_sha1": "bbfec752c9a675946c6dce106def6f35c882dcc2"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 316,
+            "sha256": null,
+            "git_blob_sha1": "a4604d0a1564fa0c45a6ff087bada5066a6335ea"
+          },
+          {
+            "path": "pytorch_model.bin",
+            "size": 1711974081,
+            "sha256": "c6032c2e0caae3dc2d4fba35535fa6307dbb49df59c7e182b1bc4b3329b81801",
+            "git_blob_sha1": "d599938f87909461098a7856a49c4842c84fc214"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 389,
+            "sha256": null,
+            "git_blob_sha1": "9bfb42aa97dcd61e89f279ccaee988bccb4fabae"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 2224041,
+            "sha256": null,
+            "git_blob_sha1": "564c0ebd5ce29c4ee4864004aee693deadd3128c"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 844,
+            "sha256": null,
+            "git_blob_sha1": "24feaf785502565f990d348aafa501c254710ed8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 862328,
+            "sha256": null,
+            "git_blob_sha1": "182766ce89b439768edadda342519f33802f5364"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/clip-vit-large-patch14-336"
+        ]
+      }
+    },
+    {
+      "id": "opa_dpo_llava15_7b",
+      "algorithm": "OPA-DPO",
+      "base_model": {
+        "repo_id": "liuhaotian/llava-v1.5-7b",
+        "revision": "4481d270cc22fd5c4d1bb5df129622006ccd9234",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1161,
+            "sha256": null,
+            "git_blob_sha1": "0ce10a15ac0e34d9f7c25f598e6a237d88b99a46"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 124,
+            "sha256": null,
+            "git_blob_sha1": "0a2211d8cb8868624f2556fe27d138585e151fea"
+          },
+          {
+            "path": "pytorch_model-00001-of-00002.bin",
+            "size": 9976634558,
+            "sha256": "492fdfa63cf314097d99da81a3586d54a97adc1471a0ae0535f5caa269b86314",
+            "git_blob_sha1": "5cc87dfff58e36c1b04a5dd64aa669ed88dd5167"
+          },
+          {
+            "path": "pytorch_model-00002-of-00002.bin",
+            "size": 3542276251,
+            "sha256": "c0eb94eb3fa578a4c63567f2eca6b0acf6a44a891c257aca0df88ffa891de72e",
+            "git_blob_sha1": "220c3d95d4ae7681650d330bfa306dc9d4742adf"
+          },
+          {
+            "path": "pytorch_model.bin.index.json",
+            "size": 27068,
+            "sha256": null,
+            "git_blob_sha1": "239de7c61647372780b7546a8df572ed42f7fc57"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 749,
+            "sha256": null,
+            "git_blob_sha1": "740756b4bef305e27d0bb4d2e1a40dd8847797f7"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/llava-v1.5-7b"
+        ]
+      },
+      "release": {
+        "repo_id": "zhyang2226/opadpo-lora_llava-v1.5-7b",
+        "revision": "f589492241ddfaf195cdedd20781edfa8d072717",
+        "format": "lora",
+        "files": [
+          {
+            "path": "adapter_config.json",
+            "size": 608,
+            "sha256": null,
+            "git_blob_sha1": "c813da9ee116404db83b8fb0e6c9169b20d05e31"
+          },
+          {
+            "path": "adapter_model.bin",
+            "size": 1512852253,
+            "sha256": "568767e7162bb9f073c1ba84f5e17091f2a7192dc54c4e30375ee4e432b0d67b",
+            "git_blob_sha1": "1a20359f1a765103738b8476b1b91dc0464cfb9a"
+          }
+        ],
+        "local_candidates": []
+      },
+      "backend": "llava15",
+      "dtype": "bfloat16",
+      "load_options": {},
+      "vision_model": {
+        "repo_id": "openai/clip-vit-large-patch14-336",
+        "revision": "ce19dc912ca5cd21c8a653c79e251e808ccabcd1",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 4757,
+            "sha256": null,
+            "git_blob_sha1": "e9c5a5dc325b017eda0b6e802f79283a1f68bf27"
+          },
+          {
+            "path": "merges.txt",
+            "size": 524657,
+            "sha256": null,
+            "git_blob_sha1": "bbfec752c9a675946c6dce106def6f35c882dcc2"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 316,
+            "sha256": null,
+            "git_blob_sha1": "a4604d0a1564fa0c45a6ff087bada5066a6335ea"
+          },
+          {
+            "path": "pytorch_model.bin",
+            "size": 1711974081,
+            "sha256": "c6032c2e0caae3dc2d4fba35535fa6307dbb49df59c7e182b1bc4b3329b81801",
+            "git_blob_sha1": "d599938f87909461098a7856a49c4842c84fc214"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 389,
+            "sha256": null,
+            "git_blob_sha1": "9bfb42aa97dcd61e89f279ccaee988bccb4fabae"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 2224041,
+            "sha256": null,
+            "git_blob_sha1": "564c0ebd5ce29c4ee4864004aee693deadd3128c"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 844,
+            "sha256": null,
+            "git_blob_sha1": "24feaf785502565f990d348aafa501c254710ed8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 862328,
+            "sha256": null,
+            "git_blob_sha1": "182766ce89b439768edadda342519f33802f5364"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/clip-vit-large-patch14-336"
+        ]
+      }
+    },
+    {
+      "id": "halva_llava15_7b",
+      "algorithm": "HALVA",
+      "base_model": {
+        "repo_id": "liuhaotian/llava-v1.5-7b",
+        "revision": "4481d270cc22fd5c4d1bb5df129622006ccd9234",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1161,
+            "sha256": null,
+            "git_blob_sha1": "0ce10a15ac0e34d9f7c25f598e6a237d88b99a46"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 124,
+            "sha256": null,
+            "git_blob_sha1": "0a2211d8cb8868624f2556fe27d138585e151fea"
+          },
+          {
+            "path": "pytorch_model-00001-of-00002.bin",
+            "size": 9976634558,
+            "sha256": "492fdfa63cf314097d99da81a3586d54a97adc1471a0ae0535f5caa269b86314",
+            "git_blob_sha1": "5cc87dfff58e36c1b04a5dd64aa669ed88dd5167"
+          },
+          {
+            "path": "pytorch_model-00002-of-00002.bin",
+            "size": 3542276251,
+            "sha256": "c0eb94eb3fa578a4c63567f2eca6b0acf6a44a891c257aca0df88ffa891de72e",
+            "git_blob_sha1": "220c3d95d4ae7681650d330bfa306dc9d4742adf"
+          },
+          {
+            "path": "pytorch_model.bin.index.json",
+            "size": 27068,
+            "sha256": null,
+            "git_blob_sha1": "239de7c61647372780b7546a8df572ed42f7fc57"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 749,
+            "sha256": null,
+            "git_blob_sha1": "740756b4bef305e27d0bb4d2e1a40dd8847797f7"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/llava-v1.5-7b"
+        ]
+      },
+      "release": {
+        "repo_id": "pritamqu/halva7b-lora",
+        "revision": "9b96dbf31c5622157fbb90136dacf619addaf3c6",
+        "format": "lora",
+        "files": [
+          {
+            "path": "adapter_config.json",
+            "size": 526,
+            "sha256": null,
+            "git_blob_sha1": "94d5acef0dba54c5d886a0bf0fc574df52dde546"
+          },
+          {
+            "path": "adapter_model.bin",
+            "size": 639786637,
+            "sha256": "018d81f184799674a58319075a4ff206b35ee5c2c5f6fcfe83c9c50a7f159deb",
+            "git_blob_sha1": "d9a269fb603f745c92020c564173589701b9986d"
+          },
+          {
+            "path": "config.json",
+            "size": 1273,
+            "sha256": null,
+            "git_blob_sha1": "feb7d28054b7633a372a42c18d849d4b771ae37b"
+          },
+          {
+            "path": "non_lora_trainables.bin",
+            "size": 41961191,
+            "sha256": "a3aa95caa247277a11b56afdf2a553464ce9fd129ded4e2aa964e2fa553ecec2",
+            "git_blob_sha1": "e936a7c85559e5e9c189ab8056e8abd61ea5b90d"
+          }
+        ],
+        "local_candidates": []
+      },
+      "backend": "llava15",
+      "dtype": "bfloat16",
+      "load_options": {},
+      "vision_model": {
+        "repo_id": "openai/clip-vit-large-patch14-336",
+        "revision": "ce19dc912ca5cd21c8a653c79e251e808ccabcd1",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 4757,
+            "sha256": null,
+            "git_blob_sha1": "e9c5a5dc325b017eda0b6e802f79283a1f68bf27"
+          },
+          {
+            "path": "merges.txt",
+            "size": 524657,
+            "sha256": null,
+            "git_blob_sha1": "bbfec752c9a675946c6dce106def6f35c882dcc2"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 316,
+            "sha256": null,
+            "git_blob_sha1": "a4604d0a1564fa0c45a6ff087bada5066a6335ea"
+          },
+          {
+            "path": "pytorch_model.bin",
+            "size": 1711974081,
+            "sha256": "c6032c2e0caae3dc2d4fba35535fa6307dbb49df59c7e182b1bc4b3329b81801",
+            "git_blob_sha1": "d599938f87909461098a7856a49c4842c84fc214"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 389,
+            "sha256": null,
+            "git_blob_sha1": "9bfb42aa97dcd61e89f279ccaee988bccb4fabae"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 2224041,
+            "sha256": null,
+            "git_blob_sha1": "564c0ebd5ce29c4ee4864004aee693deadd3128c"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 844,
+            "sha256": null,
+            "git_blob_sha1": "24feaf785502565f990d348aafa501c254710ed8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 862328,
+            "sha256": null,
+            "git_blob_sha1": "182766ce89b439768edadda342519f33802f5364"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/clip-vit-large-patch14-336"
+        ]
+      }
+    },
+    {
+      "id": "rlaif_v_llava15_7b",
+      "algorithm": "RLAIF-V",
+      "base_model": {
+        "repo_id": "liuhaotian/llava-v1.5-7b",
+        "revision": "4481d270cc22fd5c4d1bb5df129622006ccd9234",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1161,
+            "sha256": null,
+            "git_blob_sha1": "0ce10a15ac0e34d9f7c25f598e6a237d88b99a46"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 124,
+            "sha256": null,
+            "git_blob_sha1": "0a2211d8cb8868624f2556fe27d138585e151fea"
+          },
+          {
+            "path": "pytorch_model-00001-of-00002.bin",
+            "size": 9976634558,
+            "sha256": "492fdfa63cf314097d99da81a3586d54a97adc1471a0ae0535f5caa269b86314",
+            "git_blob_sha1": "5cc87dfff58e36c1b04a5dd64aa669ed88dd5167"
+          },
+          {
+            "path": "pytorch_model-00002-of-00002.bin",
+            "size": 3542276251,
+            "sha256": "c0eb94eb3fa578a4c63567f2eca6b0acf6a44a891c257aca0df88ffa891de72e",
+            "git_blob_sha1": "220c3d95d4ae7681650d330bfa306dc9d4742adf"
+          },
+          {
+            "path": "pytorch_model.bin.index.json",
+            "size": 27068,
+            "sha256": null,
+            "git_blob_sha1": "239de7c61647372780b7546a8df572ed42f7fc57"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 749,
+            "sha256": null,
+            "git_blob_sha1": "740756b4bef305e27d0bb4d2e1a40dd8847797f7"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/llava-v1.5-7b"
+        ]
+      },
+      "release": {
+        "repo_id": "openbmb/RLAIF-V-7B",
+        "revision": "90e8e7338297c7ee753ae706b1571d46225c5c19",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1361,
+            "sha256": null,
+            "git_blob_sha1": "383bf87f602746bf64fb2c5ba3905b68c89b75e5"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 124,
+            "sha256": null,
+            "git_blob_sha1": "c740c9727a9be467b45f370ea7daa5f8ce3f2f7c"
+          },
+          {
+            "path": "model-00001-of-00003.safetensors",
+            "size": 4938985352,
+            "sha256": "ff37167e89f7b9c35876362669d0b9c1387197c05c19ef2aa572b42defcd46dd",
+            "git_blob_sha1": "c3377635cf8ad0e88a99ddb3be8a895730ece843"
+          },
+          {
+            "path": "model-00002-of-00003.safetensors",
+            "size": 4947390880,
+            "sha256": "6742baa2dd54507b1a6953d008bd6f11c6cfd8ac13a35d382e13efc336b3583e",
+            "git_blob_sha1": "efe4441e98b30a890348e0d5d24a59a0391d0bc6"
+          },
+          {
+            "path": "model-00003-of-00003.safetensors",
+            "size": 4239524944,
+            "sha256": "0968569c7bfb979b22a021454c70ac4db7503b300f35aa3a6f57cf6bf7c66212",
+            "git_blob_sha1": "347d1ff4def089ed2b62772aad1249a529458392"
+          },
+          {
+            "path": "model.safetensors.index.json",
+            "size": 73152,
+            "sha256": null,
+            "git_blob_sha1": "5f26f5522b312502b966e3668b3827036308f013"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 966,
+            "sha256": null,
+            "git_blob_sha1": "54f75ca76ed09f23d2a0a43f849351981b51125e"
+          }
+        ],
+        "local_candidates": []
+      },
+      "backend": "llava15",
+      "dtype": "bfloat16",
+      "load_options": {},
+      "vision_model": {
+        "repo_id": "openai/clip-vit-large-patch14-336",
+        "revision": "ce19dc912ca5cd21c8a653c79e251e808ccabcd1",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 4757,
+            "sha256": null,
+            "git_blob_sha1": "e9c5a5dc325b017eda0b6e802f79283a1f68bf27"
+          },
+          {
+            "path": "merges.txt",
+            "size": 524657,
+            "sha256": null,
+            "git_blob_sha1": "bbfec752c9a675946c6dce106def6f35c882dcc2"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 316,
+            "sha256": null,
+            "git_blob_sha1": "a4604d0a1564fa0c45a6ff087bada5066a6335ea"
+          },
+          {
+            "path": "pytorch_model.bin",
+            "size": 1711974081,
+            "sha256": "c6032c2e0caae3dc2d4fba35535fa6307dbb49df59c7e182b1bc4b3329b81801",
+            "git_blob_sha1": "d599938f87909461098a7856a49c4842c84fc214"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 389,
+            "sha256": null,
+            "git_blob_sha1": "9bfb42aa97dcd61e89f279ccaee988bccb4fabae"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 2224041,
+            "sha256": null,
+            "git_blob_sha1": "564c0ebd5ce29c4ee4864004aee693deadd3128c"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 844,
+            "sha256": null,
+            "git_blob_sha1": "24feaf785502565f990d348aafa501c254710ed8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 862328,
+            "sha256": null,
+            "git_blob_sha1": "182766ce89b439768edadda342519f33802f5364"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/clip-vit-large-patch14-336"
+        ]
+      }
+    },
+    {
+      "id": "sentinel_llava15_7b",
+      "algorithm": "SENTINEL",
+      "base_model": {
+        "repo_id": "liuhaotian/llava-v1.5-7b",
+        "revision": "4481d270cc22fd5c4d1bb5df129622006ccd9234",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1161,
+            "sha256": null,
+            "git_blob_sha1": "0ce10a15ac0e34d9f7c25f598e6a237d88b99a46"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 124,
+            "sha256": null,
+            "git_blob_sha1": "0a2211d8cb8868624f2556fe27d138585e151fea"
+          },
+          {
+            "path": "pytorch_model-00001-of-00002.bin",
+            "size": 9976634558,
+            "sha256": "492fdfa63cf314097d99da81a3586d54a97adc1471a0ae0535f5caa269b86314",
+            "git_blob_sha1": "5cc87dfff58e36c1b04a5dd64aa669ed88dd5167"
+          },
+          {
+            "path": "pytorch_model-00002-of-00002.bin",
+            "size": 3542276251,
+            "sha256": "c0eb94eb3fa578a4c63567f2eca6b0acf6a44a891c257aca0df88ffa891de72e",
+            "git_blob_sha1": "220c3d95d4ae7681650d330bfa306dc9d4742adf"
+          },
+          {
+            "path": "pytorch_model.bin.index.json",
+            "size": 27068,
+            "sha256": null,
+            "git_blob_sha1": "239de7c61647372780b7546a8df572ed42f7fc57"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 749,
+            "sha256": null,
+            "git_blob_sha1": "740756b4bef305e27d0bb4d2e1a40dd8847797f7"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/llava-v1.5-7b"
+        ]
+      },
+      "release": {
+        "repo_id": "psp-dada/LLaVA-v1.5-7B-SENTINEL",
+        "revision": "016b6dced6c24bd26b3736a8cab23ea874dca7c7",
+        "format": "lora",
+        "files": [
+          {
+            "path": "adapter_config.json",
+            "size": 729,
+            "sha256": null,
+            "git_blob_sha1": "2e4ed877a4a5c3e841686fca14d148ca63c47e04"
+          },
+          {
+            "path": "adapter_model.safetensors",
+            "size": 639692768,
+            "sha256": "63f5bce91b943a2a8619dad3c38e93566e96b042704c944dd4d0b053abebf39c",
+            "git_blob_sha1": "14911f5d62655cebe6f03419099662e90f533d3c"
+          },
+          {
+            "path": "config.json",
+            "size": 1473,
+            "sha256": null,
+            "git_blob_sha1": "0907e744a09c25fc20afe2ad620283458ba7b435"
+          },
+          {
+            "path": "non_lora_trainables.bin",
+            "size": 41961648,
+            "sha256": "8b121f294c994760e9405e72551400886b10455ef7100a019bf4524885515c65",
+            "git_blob_sha1": "b2bcc377a6777f6c4f3fdad9a4d689fe88c8ebac"
+          }
+        ],
+        "local_candidates": []
+      },
+      "backend": "llava15",
+      "dtype": "bfloat16",
+      "load_options": {},
+      "vision_model": {
+        "repo_id": "openai/clip-vit-large-patch14-336",
+        "revision": "ce19dc912ca5cd21c8a653c79e251e808ccabcd1",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 4757,
+            "sha256": null,
+            "git_blob_sha1": "e9c5a5dc325b017eda0b6e802f79283a1f68bf27"
+          },
+          {
+            "path": "merges.txt",
+            "size": 524657,
+            "sha256": null,
+            "git_blob_sha1": "bbfec752c9a675946c6dce106def6f35c882dcc2"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 316,
+            "sha256": null,
+            "git_blob_sha1": "a4604d0a1564fa0c45a6ff087bada5066a6335ea"
+          },
+          {
+            "path": "pytorch_model.bin",
+            "size": 1711974081,
+            "sha256": "c6032c2e0caae3dc2d4fba35535fa6307dbb49df59c7e182b1bc4b3329b81801",
+            "git_blob_sha1": "d599938f87909461098a7856a49c4842c84fc214"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 389,
+            "sha256": null,
+            "git_blob_sha1": "9bfb42aa97dcd61e89f279ccaee988bccb4fabae"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 2224041,
+            "sha256": null,
+            "git_blob_sha1": "564c0ebd5ce29c4ee4864004aee693deadd3128c"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 844,
+            "sha256": null,
+            "git_blob_sha1": "24feaf785502565f990d348aafa501c254710ed8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 862328,
+            "sha256": null,
+            "git_blob_sha1": "182766ce89b439768edadda342519f33802f5364"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/clip-vit-large-patch14-336"
+        ]
+      }
+    },
+    {
+      "id": "base_llava15_13b",
+      "algorithm": "Base",
+      "base_model": {
+        "repo_id": "liuhaotian/llava-v1.5-13b",
+        "revision": "901a44b9113dea67b976e71f58d4e372cf9de81a",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1162,
+            "sha256": null,
+            "git_blob_sha1": "74d6ead6b92f34f32a10cc1d1301588dfa295fd7"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 154,
+            "sha256": null,
+            "git_blob_sha1": "5958ea1cd2e0f40caab1ea6626fd2f3b7e43ecbd"
+          },
+          {
+            "path": "pytorch_model-00001-of-00003.bin",
+            "size": 9948728430,
+            "sha256": "c64e0b62f8b154e7c8ceb1f95b39ae645d71070b6d00d76bff7b40f083c2d627",
+            "git_blob_sha1": "e475df653bbfe9b52331fa3c85d86c0d9c2efd60"
+          },
+          {
+            "path": "pytorch_model-00002-of-00003.bin",
+            "size": 9904165024,
+            "sha256": "13546a4b6616206edf83646d1caaf073a2d008dde4aa4b295a1ef4aef976b086",
+            "git_blob_sha1": "4a58ee814dc1b1ee799c6cd85bf77ec47c9bb510"
+          },
+          {
+            "path": "pytorch_model-00003-of-00003.bin",
+            "size": 6241920065,
+            "sha256": "0c5e0caccab8b461962252a0b75c8e80084d5e48f292ab65ff1a78c03a973fcd",
+            "git_blob_sha1": "c04ef866616930500d979cf4614fe670859df65f"
+          },
+          {
+            "path": "pytorch_model.bin.index.json",
+            "size": 33724,
+            "sha256": null,
+            "git_blob_sha1": "4d465e953a8a324474c318f5d319ddde575077ab"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 749,
+            "sha256": null,
+            "git_blob_sha1": "740756b4bef305e27d0bb4d2e1a40dd8847797f7"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/llava-v1.5-13b"
+        ]
+      },
+      "release": null,
+      "backend": "llava15",
+      "dtype": "bfloat16",
+      "load_options": {},
+      "vision_model": {
+        "repo_id": "openai/clip-vit-large-patch14-336",
+        "revision": "ce19dc912ca5cd21c8a653c79e251e808ccabcd1",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 4757,
+            "sha256": null,
+            "git_blob_sha1": "e9c5a5dc325b017eda0b6e802f79283a1f68bf27"
+          },
+          {
+            "path": "merges.txt",
+            "size": 524657,
+            "sha256": null,
+            "git_blob_sha1": "bbfec752c9a675946c6dce106def6f35c882dcc2"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 316,
+            "sha256": null,
+            "git_blob_sha1": "a4604d0a1564fa0c45a6ff087bada5066a6335ea"
+          },
+          {
+            "path": "pytorch_model.bin",
+            "size": 1711974081,
+            "sha256": "c6032c2e0caae3dc2d4fba35535fa6307dbb49df59c7e182b1bc4b3329b81801",
+            "git_blob_sha1": "d599938f87909461098a7856a49c4842c84fc214"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 389,
+            "sha256": null,
+            "git_blob_sha1": "9bfb42aa97dcd61e89f279ccaee988bccb4fabae"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 2224041,
+            "sha256": null,
+            "git_blob_sha1": "564c0ebd5ce29c4ee4864004aee693deadd3128c"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 844,
+            "sha256": null,
+            "git_blob_sha1": "24feaf785502565f990d348aafa501c254710ed8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 862328,
+            "sha256": null,
+            "git_blob_sha1": "182766ce89b439768edadda342519f33802f5364"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/clip-vit-large-patch14-336"
+        ]
+      }
+    },
+    {
+      "id": "opa_dpo_llava15_13b",
+      "algorithm": "OPA-DPO",
+      "base_model": {
+        "repo_id": "liuhaotian/llava-v1.5-13b",
+        "revision": "901a44b9113dea67b976e71f58d4e372cf9de81a",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1162,
+            "sha256": null,
+            "git_blob_sha1": "74d6ead6b92f34f32a10cc1d1301588dfa295fd7"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 154,
+            "sha256": null,
+            "git_blob_sha1": "5958ea1cd2e0f40caab1ea6626fd2f3b7e43ecbd"
+          },
+          {
+            "path": "pytorch_model-00001-of-00003.bin",
+            "size": 9948728430,
+            "sha256": "c64e0b62f8b154e7c8ceb1f95b39ae645d71070b6d00d76bff7b40f083c2d627",
+            "git_blob_sha1": "e475df653bbfe9b52331fa3c85d86c0d9c2efd60"
+          },
+          {
+            "path": "pytorch_model-00002-of-00003.bin",
+            "size": 9904165024,
+            "sha256": "13546a4b6616206edf83646d1caaf073a2d008dde4aa4b295a1ef4aef976b086",
+            "git_blob_sha1": "4a58ee814dc1b1ee799c6cd85bf77ec47c9bb510"
+          },
+          {
+            "path": "pytorch_model-00003-of-00003.bin",
+            "size": 6241920065,
+            "sha256": "0c5e0caccab8b461962252a0b75c8e80084d5e48f292ab65ff1a78c03a973fcd",
+            "git_blob_sha1": "c04ef866616930500d979cf4614fe670859df65f"
+          },
+          {
+            "path": "pytorch_model.bin.index.json",
+            "size": 33724,
+            "sha256": null,
+            "git_blob_sha1": "4d465e953a8a324474c318f5d319ddde575077ab"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 749,
+            "sha256": null,
+            "git_blob_sha1": "740756b4bef305e27d0bb4d2e1a40dd8847797f7"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/llava-v1.5-13b"
+        ]
+      },
+      "release": {
+        "repo_id": "zhyang2226/opadpo-lora_llava-v1.5-13b",
+        "revision": "4d9fdc048908a8cfa2b478c2a387aa3e180c9333",
+        "format": "lora",
+        "files": [
+          {
+            "path": "adapter_config.json",
+            "size": 609,
+            "sha256": null,
+            "git_blob_sha1": "bddbe0a42ae4ad9bf90050adbcaca63c4f4c6ccf"
+          },
+          {
+            "path": "adapter_model.bin",
+            "size": 2237983261,
+            "sha256": "c0018d5582b40869f8bd708e6db28c3709bbcfdc4641b0d11c008f395664a49a",
+            "git_blob_sha1": "e0a86c49c466aa96a2f27ab272141a82db55b495"
+          }
+        ],
+        "local_candidates": []
+      },
+      "backend": "llava15",
+      "dtype": "bfloat16",
+      "load_options": {},
+      "vision_model": {
+        "repo_id": "openai/clip-vit-large-patch14-336",
+        "revision": "ce19dc912ca5cd21c8a653c79e251e808ccabcd1",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 4757,
+            "sha256": null,
+            "git_blob_sha1": "e9c5a5dc325b017eda0b6e802f79283a1f68bf27"
+          },
+          {
+            "path": "merges.txt",
+            "size": 524657,
+            "sha256": null,
+            "git_blob_sha1": "bbfec752c9a675946c6dce106def6f35c882dcc2"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 316,
+            "sha256": null,
+            "git_blob_sha1": "a4604d0a1564fa0c45a6ff087bada5066a6335ea"
+          },
+          {
+            "path": "pytorch_model.bin",
+            "size": 1711974081,
+            "sha256": "c6032c2e0caae3dc2d4fba35535fa6307dbb49df59c7e182b1bc4b3329b81801",
+            "git_blob_sha1": "d599938f87909461098a7856a49c4842c84fc214"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 389,
+            "sha256": null,
+            "git_blob_sha1": "9bfb42aa97dcd61e89f279ccaee988bccb4fabae"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 2224041,
+            "sha256": null,
+            "git_blob_sha1": "564c0ebd5ce29c4ee4864004aee693deadd3128c"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 844,
+            "sha256": null,
+            "git_blob_sha1": "24feaf785502565f990d348aafa501c254710ed8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 862328,
+            "sha256": null,
+            "git_blob_sha1": "182766ce89b439768edadda342519f33802f5364"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/clip-vit-large-patch14-336"
+        ]
+      }
+    },
+    {
+      "id": "halva_llava15_13b",
+      "algorithm": "HALVA",
+      "base_model": {
+        "repo_id": "liuhaotian/llava-v1.5-13b",
+        "revision": "901a44b9113dea67b976e71f58d4e372cf9de81a",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1162,
+            "sha256": null,
+            "git_blob_sha1": "74d6ead6b92f34f32a10cc1d1301588dfa295fd7"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 154,
+            "sha256": null,
+            "git_blob_sha1": "5958ea1cd2e0f40caab1ea6626fd2f3b7e43ecbd"
+          },
+          {
+            "path": "pytorch_model-00001-of-00003.bin",
+            "size": 9948728430,
+            "sha256": "c64e0b62f8b154e7c8ceb1f95b39ae645d71070b6d00d76bff7b40f083c2d627",
+            "git_blob_sha1": "e475df653bbfe9b52331fa3c85d86c0d9c2efd60"
+          },
+          {
+            "path": "pytorch_model-00002-of-00003.bin",
+            "size": 9904165024,
+            "sha256": "13546a4b6616206edf83646d1caaf073a2d008dde4aa4b295a1ef4aef976b086",
+            "git_blob_sha1": "4a58ee814dc1b1ee799c6cd85bf77ec47c9bb510"
+          },
+          {
+            "path": "pytorch_model-00003-of-00003.bin",
+            "size": 6241920065,
+            "sha256": "0c5e0caccab8b461962252a0b75c8e80084d5e48f292ab65ff1a78c03a973fcd",
+            "git_blob_sha1": "c04ef866616930500d979cf4614fe670859df65f"
+          },
+          {
+            "path": "pytorch_model.bin.index.json",
+            "size": 33724,
+            "sha256": null,
+            "git_blob_sha1": "4d465e953a8a324474c318f5d319ddde575077ab"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 749,
+            "sha256": null,
+            "git_blob_sha1": "740756b4bef305e27d0bb4d2e1a40dd8847797f7"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/llava-v1.5-13b"
+        ]
+      },
+      "release": {
+        "repo_id": "pritamqu/halva13b-lora",
+        "revision": "3b1bbd42dd8ecb3c80f7de6f247f6e773efdb967",
+        "format": "lora",
+        "files": [
+          {
+            "path": "adapter_config.json",
+            "size": 527,
+            "sha256": null,
+            "git_blob_sha1": "80a41ad12fdd0ccbcff37248a29d1a43fffa9891"
+          },
+          {
+            "path": "adapter_model.bin",
+            "size": 1001584333,
+            "sha256": "cce679ad990f2970ac22f4164251deeaa7f094a5d9396f2feda913be891de957",
+            "git_blob_sha1": "035702b91f899de10fce28cf4e40cc425fc8854f"
+          },
+          {
+            "path": "config.json",
+            "size": 1274,
+            "sha256": null,
+            "git_blob_sha1": "f88d0c3ee31b2402c7f37617457460e116dcb01c"
+          },
+          {
+            "path": "non_lora_trainables.bin",
+            "size": 62936807,
+            "sha256": "73dc5ce7cae73d299dcb51c7a6559e3b160ca5c5acf01e6823b969d4698eac8a",
+            "git_blob_sha1": "0a9b42c3b2c63581ccee52f7ecb2e916eb73adcd"
+          }
+        ],
+        "local_candidates": []
+      },
+      "backend": "llava15",
+      "dtype": "bfloat16",
+      "load_options": {},
+      "vision_model": {
+        "repo_id": "openai/clip-vit-large-patch14-336",
+        "revision": "ce19dc912ca5cd21c8a653c79e251e808ccabcd1",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 4757,
+            "sha256": null,
+            "git_blob_sha1": "e9c5a5dc325b017eda0b6e802f79283a1f68bf27"
+          },
+          {
+            "path": "merges.txt",
+            "size": 524657,
+            "sha256": null,
+            "git_blob_sha1": "bbfec752c9a675946c6dce106def6f35c882dcc2"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 316,
+            "sha256": null,
+            "git_blob_sha1": "a4604d0a1564fa0c45a6ff087bada5066a6335ea"
+          },
+          {
+            "path": "pytorch_model.bin",
+            "size": 1711974081,
+            "sha256": "c6032c2e0caae3dc2d4fba35535fa6307dbb49df59c7e182b1bc4b3329b81801",
+            "git_blob_sha1": "d599938f87909461098a7856a49c4842c84fc214"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 389,
+            "sha256": null,
+            "git_blob_sha1": "9bfb42aa97dcd61e89f279ccaee988bccb4fabae"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 2224041,
+            "sha256": null,
+            "git_blob_sha1": "564c0ebd5ce29c4ee4864004aee693deadd3128c"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 844,
+            "sha256": null,
+            "git_blob_sha1": "24feaf785502565f990d348aafa501c254710ed8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 862328,
+            "sha256": null,
+            "git_blob_sha1": "182766ce89b439768edadda342519f33802f5364"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/clip-vit-large-patch14-336"
+        ]
+      }
+    },
+    {
+      "id": "sentinel_llava15_13b",
+      "algorithm": "SENTINEL",
+      "base_model": {
+        "repo_id": "liuhaotian/llava-v1.5-13b",
+        "revision": "901a44b9113dea67b976e71f58d4e372cf9de81a",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 1162,
+            "sha256": null,
+            "git_blob_sha1": "74d6ead6b92f34f32a10cc1d1301588dfa295fd7"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 154,
+            "sha256": null,
+            "git_blob_sha1": "5958ea1cd2e0f40caab1ea6626fd2f3b7e43ecbd"
+          },
+          {
+            "path": "pytorch_model-00001-of-00003.bin",
+            "size": 9948728430,
+            "sha256": "c64e0b62f8b154e7c8ceb1f95b39ae645d71070b6d00d76bff7b40f083c2d627",
+            "git_blob_sha1": "e475df653bbfe9b52331fa3c85d86c0d9c2efd60"
+          },
+          {
+            "path": "pytorch_model-00002-of-00003.bin",
+            "size": 9904165024,
+            "sha256": "13546a4b6616206edf83646d1caaf073a2d008dde4aa4b295a1ef4aef976b086",
+            "git_blob_sha1": "4a58ee814dc1b1ee799c6cd85bf77ec47c9bb510"
+          },
+          {
+            "path": "pytorch_model-00003-of-00003.bin",
+            "size": 6241920065,
+            "sha256": "0c5e0caccab8b461962252a0b75c8e80084d5e48f292ab65ff1a78c03a973fcd",
+            "git_blob_sha1": "c04ef866616930500d979cf4614fe670859df65f"
+          },
+          {
+            "path": "pytorch_model.bin.index.json",
+            "size": 33724,
+            "sha256": null,
+            "git_blob_sha1": "4d465e953a8a324474c318f5d319ddde575077ab"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 438,
+            "sha256": null,
+            "git_blob_sha1": "14761dcf1466dc232bd41de9c21d4c617b15755e"
+          },
+          {
+            "path": "tokenizer.model",
+            "size": 499723,
+            "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+            "git_blob_sha1": "6c00c742ce03c627d6cd5b795984876fa49fa899"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 749,
+            "sha256": null,
+            "git_blob_sha1": "740756b4bef305e27d0bb4d2e1a40dd8847797f7"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/llava-v1.5-13b"
+        ]
+      },
+      "release": {
+        "repo_id": "psp-dada/LLaVA-v1.5-13B-SENTINEL",
+        "revision": "33767633abeb174a21a4c19655c9ad4af7bd6989",
+        "format": "lora",
+        "files": [
+          {
+            "path": "adapter_config.json",
+            "size": 730,
+            "sha256": null,
+            "git_blob_sha1": "bdff97fd70d9ff03624cbaa253dac4ba5f94d87f"
+          },
+          {
+            "path": "adapter_model.safetensors",
+            "size": 1001466944,
+            "sha256": "23ea1a735f2b3b09b782ad209f6add8d2529b67eaa8c2ff431c24cc873f32271",
+            "git_blob_sha1": "d4f546b5c724fe13371300ddb072f2457673d6e4"
+          },
+          {
+            "path": "config.json",
+            "size": 1474,
+            "sha256": null,
+            "git_blob_sha1": "7ffb9dbff315d652787fc4cd97e1f33b024ebbcb"
+          },
+          {
+            "path": "non_lora_trainables.bin",
+            "size": 62937264,
+            "sha256": "77becf5b13f5919683100156b2484c89e131cb9817dc0bf8bec76d2f4d2bd4a4",
+            "git_blob_sha1": "2350896570f9c5877ca869e38055d8b76be877d3"
+          }
+        ],
+        "local_candidates": []
+      },
+      "backend": "llava15",
+      "dtype": "bfloat16",
+      "load_options": {},
+      "vision_model": {
+        "repo_id": "openai/clip-vit-large-patch14-336",
+        "revision": "ce19dc912ca5cd21c8a653c79e251e808ccabcd1",
+        "format": "full",
+        "files": [
+          {
+            "path": "config.json",
+            "size": 4757,
+            "sha256": null,
+            "git_blob_sha1": "e9c5a5dc325b017eda0b6e802f79283a1f68bf27"
+          },
+          {
+            "path": "merges.txt",
+            "size": 524657,
+            "sha256": null,
+            "git_blob_sha1": "bbfec752c9a675946c6dce106def6f35c882dcc2"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 316,
+            "sha256": null,
+            "git_blob_sha1": "a4604d0a1564fa0c45a6ff087bada5066a6335ea"
+          },
+          {
+            "path": "pytorch_model.bin",
+            "size": 1711974081,
+            "sha256": "c6032c2e0caae3dc2d4fba35535fa6307dbb49df59c7e182b1bc4b3329b81801",
+            "git_blob_sha1": "d599938f87909461098a7856a49c4842c84fc214"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 389,
+            "sha256": null,
+            "git_blob_sha1": "9bfb42aa97dcd61e89f279ccaee988bccb4fabae"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 2224041,
+            "sha256": null,
+            "git_blob_sha1": "564c0ebd5ce29c4ee4864004aee693deadd3128c"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 844,
+            "sha256": null,
+            "git_blob_sha1": "24feaf785502565f990d348aafa501c254710ed8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 862328,
+            "sha256": null,
+            "git_blob_sha1": "182766ce89b439768edadda342519f33802f5364"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/clip-vit-large-patch14-336"
+        ]
+      }
+    },
+    {
+      "id": "base_qwen25vl_7b",
+      "algorithm": "Base",
+      "base_model": {
+        "repo_id": "Qwen/Qwen2.5-VL-7B-Instruct",
+        "revision": "cc594898137f460bfe9f0759e9844b3ce807cfb5",
+        "format": "full",
+        "files": [
+          {
+            "path": "chat_template.json",
+            "size": 1050,
+            "sha256": null,
+            "git_blob_sha1": "732bd68bc5427d1fb6c06a59b3bf2456b2155d24"
+          },
+          {
+            "path": "config.json",
+            "size": 1374,
+            "sha256": null,
+            "git_blob_sha1": "58ee12a9fb3d8708a1e41e49cb9aa5ac5017b6a6"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 216,
+            "sha256": null,
+            "git_blob_sha1": "1088c9865dbf2e8152485664bb07495e89a14efb"
+          },
+          {
+            "path": "merges.txt",
+            "size": 1671839,
+            "sha256": null,
+            "git_blob_sha1": "20024bfe7c83998e9aeaf98a0cd6a2ce6306c2f0"
+          },
+          {
+            "path": "model-00001-of-00005.safetensors",
+            "size": 3900233256,
+            "sha256": "e97b877e47fde53a6c6e77aafb36e58e91ee9d95c4a3eeac6f1b5c0e6a1c986e",
+            "git_blob_sha1": "77da309030fbb0afdd36ab5899f9e515758b50f5"
+          },
+          {
+            "path": "model-00002-of-00005.safetensors",
+            "size": 3864726320,
+            "sha256": "a9a300a43b4724eee2abe7c18ceb26768d0ab011eb0cad19d9bfd2476a24d024",
+            "git_blob_sha1": "b404bf51eaa1b3231f6ac670e6c1d83fdddc9e5c"
+          },
+          {
+            "path": "model-00003-of-00005.safetensors",
+            "size": 3864726424,
+            "sha256": "111223d173e00bbee81cba1216fad28668df3476706b7fd26f4d5b50f8b3a507",
+            "git_blob_sha1": "24df661f0acaa6c1d3368ddf2aff98da02a183c2"
+          },
+          {
+            "path": "model-00004-of-00005.safetensors",
+            "size": 3864733680,
+            "sha256": "ef47f634fa57d46ee134edcc09f34085a47da1e16c12a2abe0d67118be6d72ed",
+            "git_blob_sha1": "b95b193f3c1b6d531efce9fb16a68f260a30a241"
+          },
+          {
+            "path": "model-00005-of-00005.safetensors",
+            "size": 1089994880,
+            "sha256": "0c859795ad3a627a9b95bcb762e059d5b768a4a36fdd4affeff269d93fdecc67",
+            "git_blob_sha1": "cf27374081ee269586ec091f14f0f82f8ef5ad3e"
+          },
+          {
+            "path": "model.safetensors.index.json",
+            "size": 57619,
+            "sha256": null,
+            "git_blob_sha1": "f0c9e9b8e043f5de0ac99fd8b2ea75515d811e7b"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 350,
+            "sha256": null,
+            "git_blob_sha1": "7f3b746825e5eef53ed8ed57a91df9e86ee62c0a"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 7031645,
+            "sha256": null,
+            "git_blob_sha1": "443909a61d429dff23010e5bddd28ff530edda00"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 5702,
+            "sha256": null,
+            "git_blob_sha1": "91684ea3dc135a7d815e2c932054ce88c1aab41f"
+          },
+          {
+            "path": "vocab.json",
+            "size": 2776833,
+            "sha256": null,
+            "git_blob_sha1": "4783fe10ac3adce15ac8f358ef5462739852c569"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/Qwen2.5-VL-7B-Instruct"
+        ]
+      },
+      "release": null,
+      "backend": "qwen25vl",
+      "dtype": "bfloat16",
+      "load_options": {}
+    },
+    {
+      "id": "sentinel_qwen25vl_7b",
+      "algorithm": "SENTINEL",
+      "base_model": {
+        "repo_id": "Qwen/Qwen2.5-VL-7B-Instruct",
+        "revision": "cc594898137f460bfe9f0759e9844b3ce807cfb5",
+        "format": "full",
+        "files": [
+          {
+            "path": "chat_template.json",
+            "size": 1050,
+            "sha256": null,
+            "git_blob_sha1": "732bd68bc5427d1fb6c06a59b3bf2456b2155d24"
+          },
+          {
+            "path": "config.json",
+            "size": 1374,
+            "sha256": null,
+            "git_blob_sha1": "58ee12a9fb3d8708a1e41e49cb9aa5ac5017b6a6"
+          },
+          {
+            "path": "generation_config.json",
+            "size": 216,
+            "sha256": null,
+            "git_blob_sha1": "1088c9865dbf2e8152485664bb07495e89a14efb"
+          },
+          {
+            "path": "merges.txt",
+            "size": 1671839,
+            "sha256": null,
+            "git_blob_sha1": "20024bfe7c83998e9aeaf98a0cd6a2ce6306c2f0"
+          },
+          {
+            "path": "model-00001-of-00005.safetensors",
+            "size": 3900233256,
+            "sha256": "e97b877e47fde53a6c6e77aafb36e58e91ee9d95c4a3eeac6f1b5c0e6a1c986e",
+            "git_blob_sha1": "77da309030fbb0afdd36ab5899f9e515758b50f5"
+          },
+          {
+            "path": "model-00002-of-00005.safetensors",
+            "size": 3864726320,
+            "sha256": "a9a300a43b4724eee2abe7c18ceb26768d0ab011eb0cad19d9bfd2476a24d024",
+            "git_blob_sha1": "b404bf51eaa1b3231f6ac670e6c1d83fdddc9e5c"
+          },
+          {
+            "path": "model-00003-of-00005.safetensors",
+            "size": 3864726424,
+            "sha256": "111223d173e00bbee81cba1216fad28668df3476706b7fd26f4d5b50f8b3a507",
+            "git_blob_sha1": "24df661f0acaa6c1d3368ddf2aff98da02a183c2"
+          },
+          {
+            "path": "model-00004-of-00005.safetensors",
+            "size": 3864733680,
+            "sha256": "ef47f634fa57d46ee134edcc09f34085a47da1e16c12a2abe0d67118be6d72ed",
+            "git_blob_sha1": "b95b193f3c1b6d531efce9fb16a68f260a30a241"
+          },
+          {
+            "path": "model-00005-of-00005.safetensors",
+            "size": 1089994880,
+            "sha256": "0c859795ad3a627a9b95bcb762e059d5b768a4a36fdd4affeff269d93fdecc67",
+            "git_blob_sha1": "cf27374081ee269586ec091f14f0f82f8ef5ad3e"
+          },
+          {
+            "path": "model.safetensors.index.json",
+            "size": 57619,
+            "sha256": null,
+            "git_blob_sha1": "f0c9e9b8e043f5de0ac99fd8b2ea75515d811e7b"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 350,
+            "sha256": null,
+            "git_blob_sha1": "7f3b746825e5eef53ed8ed57a91df9e86ee62c0a"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 7031645,
+            "sha256": null,
+            "git_blob_sha1": "443909a61d429dff23010e5bddd28ff530edda00"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 5702,
+            "sha256": null,
+            "git_blob_sha1": "91684ea3dc135a7d815e2c932054ce88c1aab41f"
+          },
+          {
+            "path": "vocab.json",
+            "size": 2776833,
+            "sha256": null,
+            "git_blob_sha1": "4783fe10ac3adce15ac8f358ef5462739852c569"
+          }
+        ],
+        "local_candidates": [
+          "/root/autodl-tmp/cache/Qwen2.5-VL-7B-Instruct"
+        ]
+      },
+      "release": {
+        "repo_id": "psp-dada/Qwen2.5-VL-7B-Instruct-SENTINEL",
+        "revision": "6086311dd3ef58a2b1a89a45ffc9ae088326df5e",
+        "format": "lora",
+        "files": [
+          {
+            "path": "adapter_config.json",
+            "size": 3330,
+            "sha256": null,
+            "git_blob_sha1": "d54b4e5afb04dcfa243e62529ff968e7d06c1594"
+          },
+          {
+            "path": "adapter_model.safetensors",
+            "size": 645976488,
+            "sha256": "01a78a23f8a11a51d8f50be1bce4218f5d3a17d4319fb701739b3d845ca960a6",
+            "git_blob_sha1": "f3bc72edb665af1c627bca1f253fe8fdf5fa5962"
+          },
+          {
+            "path": "added_tokens.json",
+            "size": 605,
+            "sha256": null,
+            "git_blob_sha1": "482ced4679301bf287ebb310bdd1790eb4514232"
+          },
+          {
+            "path": "chat_template.json",
+            "size": 1049,
+            "sha256": null,
+            "git_blob_sha1": "13303be6f396b038cf397b34a8096819d403836b"
+          },
+          {
+            "path": "merges.txt",
+            "size": 1671853,
+            "sha256": null,
+            "git_blob_sha1": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+          },
+          {
+            "path": "preprocessor_config.json",
+            "size": 575,
+            "sha256": null,
+            "git_blob_sha1": "ee08cdd031dd2f138ce236b0c995b34b4b34a6a4"
+          },
+          {
+            "path": "special_tokens_map.json",
+            "size": 613,
+            "sha256": null,
+            "git_blob_sha1": "ac23c0aaa2434523c494330aeb79c58395378103"
+          },
+          {
+            "path": "tokenizer.json",
+            "size": 11421896,
+            "sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+            "git_blob_sha1": "51ebb3ba93988c73bbd83a3c163a14343fbc5b06"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "size": 5803,
+            "sha256": null,
+            "git_blob_sha1": "5c428cd55e4353de9257cadfe570a6260045bbe8"
+          },
+          {
+            "path": "vocab.json",
+            "size": 2776833,
+            "sha256": null,
+            "git_blob_sha1": "4783fe10ac3adce15ac8f358ef5462739852c569"
+          }
+        ],
+        "local_candidates": []
+      },
+      "backend": "qwen25vl",
+      "dtype": "bfloat16",
+      "load_options": {}
+    }
+  ]
+}
