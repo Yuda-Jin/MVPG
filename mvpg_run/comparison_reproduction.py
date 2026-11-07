@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from typing import Any
+from urllib.parse import urlencode
 
 SCOPE = {'qa': 90, 'mmhal': 96, 'pope_adversarial': 3000,
          'amber_generative': 1004, 'object': 300}
@@ -39,6 +40,7 @@ EXTRA_COLUMNS = ['Reproduction Status', 'Official Weights', 'Weights Revision',
 TERMINAL_JOB_STATUSES = {'completed', 'skipped_user'}
 OBJECT_COLUMNS = ('ObjectHal(300) CHAIRs down (%)', 'ObjectHal(300) CHAIRi down (%)')
 MMHAL_COLUMNS = ('MMHal(96) Score up', 'MMHal(96) HalRate down (0-1)')
+MODEL_ARTIFACT_ROLES = ('base_model', 'release', 'vision_model', 'pre_adapter', 'sft_model')
 
 
 def read_json(path):
@@ -74,6 +76,12 @@ def export_csv(path, headers, rows):
 
 def row_key(row):
     return row['Base Model'], row['Algorithm'], row.get('Variant', '')
+
+
+def release_url(component):
+    if component.get('provider') == 'modelscope':
+        return 'https://modelscope.cn/models/' + component['repo_id']
+    return 'https://huggingface.co/' + component['repo_id']
 
 
 def make_plan(source_csv, manifest, output_dir, *, existing_ours=None, object_mode='gpt'):
@@ -124,7 +132,7 @@ def make_plan(source_csv, manifest, output_dir, *, existing_ours=None, object_mo
                 row[column] = ''
             row['Result Source'] = 'officialweights_retest_pending'
             row['Reproduction Status'] = 'pending'
-            row['Official Weights'] = 'https://huggingface.co/' + release['repo_id']
+            row['Official Weights'] = release_url(release)
             row['Weights Revision'] = release['revision']
             row['Evaluation ID'] = job_id
             row['Evaluation Judge'] = '待统一评测'
@@ -261,7 +269,15 @@ def prepare_component(component, cache_root, *, endpoint=None):
     revision = component['revision']
     if len(revision) != 40 or not component.get('files'):
         raise ValueError('Components require pinned revision and inference file metadata.')
-    destination = Path(cache_root) / component['repo_id'].replace('/', '--') / revision
+    repo_root = Path(cache_root) / component['repo_id'].replace('/', '--') / revision
+    subfolder = component.get('subfolder', '')
+    subpath = Path(subfolder)
+    if subpath.is_absolute() or subpath.drive or '..' in subpath.parts or '\\' in subfolder:
+        raise ValueError('Unsafe model subfolder.')
+    destination = repo_root / subpath
+    reserve_gib = int(os.getenv('MVPG_RELEASE_CACHE_RESERVE_GIB', '5'))
+    if reserve_gib < 1:
+        raise ValueError('The released-model cache must reserve at least 1 GiB.')
     destination.mkdir(parents=True, exist_ok=True)
     receipt = destination / 'verified_files.json'
     records = []
@@ -286,14 +302,18 @@ def prepare_component(component, cache_root, *, endpoint=None):
                     break
             if not reused:
                 needed = int(item.get('size') or 0)
-                if shutil.disk_usage(destination).free < needed + 5 * 1024**3:
+                if shutil.disk_usage(destination).free < needed + reserve_gib * 1024**3:
                     raise OSError('Insufficient data-disk space; no existing model cache was deleted.')
-                from huggingface_hub import hf_hub_download
-                downloaded = download_with_retry(hf_hub_download,
-                    repo_id=component['repo_id'], filename=item['path'], revision=revision,
-                    local_dir=str(destination), local_dir_use_symlinks=False, token=False,
-                    endpoint=endpoint or os.getenv('HF_ENDPOINT') or 'https://huggingface.co',
-                    resume_download=True)
+                if component.get('provider') == 'modelscope':
+                    downloaded = download_modelscope(component, item, target)
+                else:
+                    from huggingface_hub import hf_hub_download
+                    folder = {'subfolder': subfolder} if subfolder else {}
+                    downloaded = download_with_retry(hf_hub_download,
+                        repo_id=component['repo_id'], filename=item['path'], revision=revision,
+                        local_dir=str(repo_root), local_dir_use_symlinks=False, token=False,
+                        endpoint=endpoint or os.getenv('HF_ENDPOINT') or 'https://huggingface.co',
+                        resume_download=True, **folder)
                 if Path(downloaded).resolve() != target.resolve():
                     raise ValueError('Hub returned a file outside the pinned model directory.')
             if not verify_file(target, item):
@@ -310,6 +330,24 @@ def prepare_component(component, cache_root, *, endpoint=None):
     component['files'] = [dict(item, sha256=by_name[item['path']]['sha256'])
                           for item in component['files']]
     return component
+
+
+def download_modelscope(component, item, target):
+    path = '/'.join(p for p in (component.get('subfolder'), item['path']) if p)
+    query = urlencode({'Revision': component['revision'], 'FilePath': path})
+    url = f"https://modelscope.cn/api/v1/models/{component['repo_id']}/repo?{query}"
+    partial = target.with_name('.' + target.name + '.incomplete')
+    if not verify_file(partial, item):
+        if partial.is_file() and partial.stat().st_size >= item['size']:
+            partial.unlink()  # Invalid complete-sized partial cannot be resumed.
+        subprocess.run(['curl', '--fail', '--location', '--silent', '--show-error',
+                        '--connect-timeout', '30', '--speed-limit', '4096', '--speed-time', '120',
+                        '--retry', '4', '--continue-at', '-',
+                        '--output', str(partial), url], check=True)
+    if not verify_file(partial, item):
+        raise ValueError('ModelScope file failed pinned size/SHA256 validation: ' + item['path'])
+    os.replace(partial, target)
+    return target
 
 
 def validate_complete_result(result, spec, *, object_mode='gpt'):
@@ -331,11 +369,11 @@ def validate_complete_result(result, spec, *, object_mode='gpt'):
     if set(normalized) != expected or not all(r.get('status') == 'completed' for r in normalized.values()):
         raise ValueError(f'Exactly {len(expected)} completed benchmark stages are required.')
     model = result['model']
-    for key in ('base_model','release'):
+    for key in ('base_model','release','pre_adapter','sft_model'):
         actual, requested = model.get(key), spec.get(key)
         if bool(actual) != bool(requested):
             raise ValueError('Evaluation release/base identity mismatch.')
-        if requested and any(actual.get(k) != requested.get(k) for k in ('repo_id','revision')):
+        if requested and any(actual.get(k) != requested.get(k) for k in ('repo_id','revision','subfolder','provider')):
             raise ValueError('Evaluation belongs to different model bytes/revision.')
     probe = {}
     fill_metrics(probe, result.get('metrics', {}), object_mode=object_mode)
@@ -383,7 +421,7 @@ def run_queue(plan, output_dir, *, data_root, cache_root, env_file, project_root
             job['status'] = row['Reproduction Status'] = 'downloading'
             job['started_at'] = datetime.now(timezone.utc).isoformat()
             publish(plan, output_dir, table_mirror=table_mirror)
-            for key in ('base_model','release','vision_model'):
+            for key in MODEL_ARTIFACT_ROLES:
                 if spec.get(key):
                     spec[key] = prepare_component(spec[key], cache_root, endpoint=endpoint)
             spec_path = output_dir / 'details/specs' / (job['id']+'.json')

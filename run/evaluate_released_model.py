@@ -108,8 +108,9 @@ def artifact_identity(artifact, name):
         require(actual == item["sha256"], f"{name} artifact SHA256 differs: {relative}")
         digests[relative] = actual
     require(not (set(digests) - seen), f"{name} has unmanifested inference files")
+    source = {key: _public_text(artifact[key], key) for key in ("subfolder", "provider") if key in artifact}
     return {"repo_id": repo, "revision": revision, "local_path": str(local),
-            "format": artifact.get("format"), "files_sha256": digests}
+            "format": artifact.get("format"), "files_sha256": digests, **source}
 
 
 def model_identity(spec):
@@ -133,12 +134,14 @@ def model_identity(spec):
             return all(public_options(v) for v in value)
         return value is None or isinstance(value, (str, bool, int, float))
     require(public_options(options), "Credentials do not belong in model specs")
+    extra_artifacts = {key: artifact_identity(spec[key], label) for key, label in
+                       (("pre_adapter", "preceding adapter"), ("sft_model", "SFT model")) if spec.get(key)}
     return {"id": ident, "backend": spec["backend"], "dtype": "bfloat16",
             "base_model": artifact_identity(spec.get("base_model"), "base model"),
             "release": artifact_identity(release, "release") if release is not None else None,
             "vision_model": artifact_identity(spec.get("vision_model"), "vision model")
                             if spec["backend"] == "llava15" else None,
-            "load_options": options}
+            "load_options": options, **extra_artifacts}
 
 
 def _read_rows(path):

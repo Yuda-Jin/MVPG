@@ -87,6 +87,10 @@ def validate_spec(spec):
         raise ValueError("Unknown model backend")
     if spec.get("dtype", "bfloat16") != "bfloat16":
         raise ValueError("Released comparison protocol is fixed to bfloat16")
+    options = spec.get("load_options") or {}
+    for name in ("language_only", "merge_final", "allow_empty_non_lora"):
+        if name in options and type(options[name]) is not bool:
+            raise ValueError(f"{name} must be a boolean")
     if spec.get("release") is not None:
         if spec["release"].get("format") not in {"lora", "full"}:
             raise ValueError("Release format must be lora or full")
@@ -94,6 +98,13 @@ def validate_spec(spec):
             declared = {r.get("path") for r in spec["release"].get("files", [])}
             if "non_lora_trainables.bin" not in declared:
                 raise ValueError("This public adapter requires non_lora_trainables.bin in its manifest")
+    for role, artifact_format in (("pre_adapter", "lora"), ("sft_model", "full")):
+        artifact = spec.get(role)
+        if artifact is None:
+            continue
+        if (spec["backend"] != "llava15" or (spec.get("release") or {}).get("format") != "lora"
+                or artifact.get("format") != artifact_format):
+            raise ValueError(f"{role} requires a verified {artifact_format} artifact and a LLaVA LoRA release")
 
 
 def normalize_non_lora_keys(state, expected_keys):
@@ -133,7 +144,7 @@ def validate_tensor_state(state, expected, *, exact, label):
             raise ValueError(f"Invalid {label} tensor shape/type/value: {key}")
 
 
-def load_tensor_file(path):
+def load_tensor_file(path, *, allow_empty=False):
     if path.suffix == ".safetensors":
         from safetensors.torch import load_file
         state = load_file(str(path), device="cpu")
@@ -142,14 +153,17 @@ def load_tensor_file(path):
         state = torch.load(str(path), map_location="cpu", weights_only=True)
     if isinstance(state, Mapping) and "model" in state and isinstance(state["model"], Mapping):
         state = state["model"]
-    if not isinstance(state, Mapping) or not state:
+    if not isinstance(state, Mapping) or (not state and not allow_empty):
         raise ValueError(f"No tensor dictionary in {path.name}")
     return state
 
 
-def apply_non_lora(model, path):
+def apply_non_lora(model, path, *, allow_empty=False):
+    state = load_tensor_file(path, allow_empty=allow_empty)
+    if not state:
+        return {"tensor_count": 0, "tensor_names": []}
     expected = model.state_dict()
-    state = normalize_non_lora_keys(load_tensor_file(path), expected)
+    state = normalize_non_lora_keys(state, expected)
     validate_tensor_state(state, expected, exact=False, label="non-LoRA")
     result = model.load_state_dict(state, strict=False)
     if result.unexpected_keys:
@@ -164,7 +178,7 @@ def compatible_lora_attributes(attributes, supported_fields):
     These defaults do not alter the LoRA forward pass or its tensor mapping.
     """
     disabled_defaults = {
-        "layer_replication": None, "loftq_config": {}, "megatron_config": None,
+        "auto_mapping": None, "layer_replication": None, "loftq_config": {}, "megatron_config": None,
         "megatron_core": "megatron.core", "use_dora": False, "use_rslora": False,
     }
     compatible, translated = {}, {}
@@ -203,7 +217,8 @@ def language_lora_targets(module_names, target_modules):
 def language_only_release(spec):
     repo = (spec.get('release') or {}).get('repo_id', '').lower()
     return spec['backend'] == 'llava15' and (
-        repo.startswith('pritamqu/halva') or repo.startswith('psp-dada/llava-v1.5-'))
+        (spec.get('load_options') or {}).get('language_only', False)
+        or repo.startswith('pritamqu/halva') or repo.startswith('psp-dada/llava-v1.5-'))
 
 
 def attach_adapter(model, root, *, language_only=False):
@@ -237,7 +252,47 @@ def attach_adapter(model, root, *, language_only=False):
                    "disabled_config_compatibility": translated}
 
 
-def apply_full_checkpoint(model, root, manifest):
+def load_audited_llava_adapter(model, root, manifest, *, language_only, require_non_lora=False,
+                               allow_empty_non_lora=False, merge=False):
+    files = manifest["files"]
+    adapters = [name for name in ("adapter_model.safetensors", "adapter_model.bin")
+                if (root / name).is_file()]
+    if len(adapters) != 1 or adapters[0] not in files or "adapter_config.json" not in files:
+        raise ValueError("LoRA parameters and configuration must be in the verified manifest")
+    audit = {}
+    non_lora = root / "non_lora_trainables.bin"
+    if require_non_lora and not non_lora.is_file():
+        raise FileNotFoundError("Required non_lora_trainables.bin is absent")
+    if non_lora.is_file():
+        if non_lora.name not in files:
+            raise ValueError("Non-LoRA file exists but is not in the verified manifest")
+        audit["non_lora_load"] = apply_non_lora(model, non_lora, allow_empty=allow_empty_non_lora)
+    model, audit["adapter_load"] = attach_adapter(model, root, language_only=language_only)
+    if merge:
+        model = model.merge_and_unload()
+        audit["adapter_load"]["merged"] = True
+    return model, audit
+
+
+def consume_legacy_rotary_buffers(state, expected, rotary_buffers):
+    """Check old LLaVA-RLHF's persisted buffers against their regenerated values.
+
+    Transformers 4.34.1 registers inv_freq as nonpersistent. The older SFT
+    shard indices serialize it, but no parameter may be skipped as a buffer.
+    """
+    import torch
+
+    consumed = set(state) & rotary_buffers.keys() - expected.keys()
+    for name in consumed:
+        value, generated = state[name], rotary_buffers[name].detach().cpu()
+        if (not isinstance(value, torch.Tensor) or value.shape != generated.shape
+                or not value.is_floating_point() or not torch.isfinite(value).all().item()
+                or not torch.equal(value.to(generated.dtype), generated)):
+            raise ValueError(f"Legacy rotary buffer differs from the model configuration: {name}")
+    return consumed
+
+
+def apply_full_checkpoint(model, root, manifest, *, allow_legacy_rotary=False):
     """Reload all tensors after CLIP exists, including published vision weights."""
     names = [name for name in manifest["files"]
              if name.endswith((".safetensors", ".bin"))
@@ -246,11 +301,20 @@ def apply_full_checkpoint(model, root, manifest):
         raise ValueError("Full release manifest has no model parameter files")
     expected = model.state_dict()
     seen = set()
+    legacy = set()
+    rotary_buffers = ({name: value for name, value in model.named_buffers()
+                       if re.fullmatch(r"model\.layers\.\d+\.self_attn\.rotary_emb\.inv_freq", name)}
+                      if allow_legacy_rotary else {})
     vision = 0
     for name in sorted(names):
         state = load_tensor_file(contained_file(root, name))
-        if seen.intersection(state):
+        if (seen | legacy).intersection(state):
             raise ValueError("Duplicated full-checkpoint tensors across shards")
+        if rotary_buffers:
+            consumed = consume_legacy_rotary_buffers(state, expected, rotary_buffers)
+            legacy.update(consumed)
+            if consumed:
+                state = {key: value for key, value in state.items() if key not in consumed}
         validate_tensor_state(state, expected, exact=False, label="full checkpoint")
         result = model.load_state_dict(state, strict=False)
         if result.unexpected_keys:
@@ -262,9 +326,12 @@ def apply_full_checkpoint(model, root, manifest):
     if missing:
         raise ValueError(f"Incomplete full release; missing constructed-model tensors: {sorted(missing)[:8]}")
     if not vision:
-        raise ValueError("Audited RLAIF-V full release must include its trained vision tensors")
-    return {"tensor_count": len(seen), "vision_tensor_count": vision,
-            "reapplied_after_vision_initialization": True}
+        raise ValueError("Audited full release must include its vision tensors")
+    audit = {"tensor_count": len(seen), "vision_tensor_count": vision,
+             "reapplied_after_vision_initialization": True}
+    if allow_legacy_rotary:
+        audit["validated_legacy_rotary_buffers"] = sorted(legacy)
+    return audit
 
 
 @contextmanager
@@ -305,25 +372,35 @@ def load_released_model(spec, *, device="cuda"):
         from mvpg_run.llava_inference import load_model_and_tokenizer
         vision, vision_audit = verify_artifact(spec.get("vision_model"), role="vision model")
         audit["vision_model"] = vision_audit
+        sft = None
         load_path = release if release is not None and spec["release"]["format"] == "full" else base
+        if spec.get("sft_model") is not None:
+            sft, audit["sft_model"] = verify_artifact(spec["sft_model"], role="SFT model")
+            load_path = sft
+        pre_adapter = None
+        if spec.get("pre_adapter") is not None:
+            pre_adapter, audit["pre_adapter"] = verify_artifact(spec["pre_adapter"], role="pre-adapter")
         with local_clip(vision):
             model, tokenizer, processor, dtype = load_model_and_tokenizer(str(load_path), 16, False, True, device)
         tower = model.get_vision_tower()
         if not tower.is_loaded:
             raise ValueError("Vision tower must be loaded before public adapter attachment")
+        if sft is not None:
+            audit["sft_load"] = apply_full_checkpoint(model, sft, audit["sft_model"], allow_legacy_rotary=True)
+        allow_empty = options.get("allow_empty_non_lora", False)
+        if pre_adapter is not None:
+            model, audit["pre_adapter_load"] = load_audited_llava_adapter(
+                model, pre_adapter, audit["pre_adapter"], language_only=language_only_release(spec),
+                allow_empty_non_lora=allow_empty, merge=True)
         if release is not None:
             if spec["release"]["format"] == "full":
                 audit["full_load"] = apply_full_checkpoint(model, release, release_audit)
             else:
-                non_lora = release / "non_lora_trainables.bin"
-                if requires_non_lora(spec) and not non_lora.is_file():
-                    raise FileNotFoundError("Required non_lora_trainables.bin is absent")
-                if non_lora.is_file():
-                    if "non_lora_trainables.bin" not in release_audit["files"]:
-                        raise ValueError("Non-LoRA file exists but is not in the verified manifest")
-                    audit["non_lora_load"] = apply_non_lora(model, non_lora)
-                model, audit["adapter_load"] = attach_adapter(model, release,
-                    language_only=language_only_release(spec))
+                model, adapter_audit = load_audited_llava_adapter(
+                    model, release, release_audit, language_only=language_only_release(spec),
+                    require_non_lora=requires_non_lora(spec), allow_empty_non_lora=allow_empty,
+                    merge=options.get("merge_final", False))
+                audit.update(adapter_audit)
     else:
         if release is not None and spec["release"]["format"] != "lora":
             raise ValueError("Only base and audited SENTINEL LoRA are supported for Qwen2.5-VL")

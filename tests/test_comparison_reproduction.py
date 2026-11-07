@@ -2,6 +2,9 @@ import csv
 import hashlib
 import json
 from pathlib import Path
+import sys
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -165,6 +168,79 @@ def test_verified_local_cache_uses_git_blob_for_small_config_and_carries_sha(tmp
     prepared=cr.prepare_component(component,tmp_path/'cache')
     assert prepared['files'][0]['sha256']==hashlib.sha256(content).hexdigest()
     assert cr.verify_file(Path(prepared['local_path'])/'config.json',prepared['files'][0])
+
+
+def test_hub_checkpoint_subfolder_uses_pinned_nested_cache(tmp_path, monkeypatch):
+    payload = b'official stage-one weights'
+    revision = 'a' * 40
+    subfolder = 'checkpoint-45400/lora'
+    item = {'path': 'adapter_model.bin', 'size': len(payload),
+            'sha256': hashlib.sha256(payload).hexdigest()}
+    component = {'repo_id': 'test/povid', 'revision': revision,
+                 'subfolder': subfolder, 'files': [item]}
+    calls = []
+
+    def download(**kwargs):
+        calls.append(kwargs)
+        path = Path(kwargs['local_dir']) / kwargs['subfolder'] / kwargs['filename']
+        path.write_bytes(payload)
+        return str(path)
+
+    monkeypatch.setitem(sys.modules, 'huggingface_hub', SimpleNamespace(hf_hub_download=download))
+    monkeypatch.setattr(cr.shutil, 'disk_usage', lambda _: SimpleNamespace(free=20 * 1024**3))
+    endpoint = 'https://example.org'
+    prepared = cr.prepare_component(component, tmp_path, endpoint=endpoint)
+    repo_root = tmp_path / 'test--povid' / revision
+    assert calls[0]['repo_id'] == component['repo_id']
+    assert calls[0]['revision'] == revision
+    assert calls[0]['subfolder'] == subfolder
+    assert calls[0]['filename'] == item['path']
+    assert Path(calls[0]['local_dir']) == repo_root
+    assert calls[0]['token'] is False
+    assert calls[0]['endpoint'] == endpoint
+    assert Path(prepared['local_path']) == repo_root / subfolder
+    assert cr.read_json(prepared['receipt'])['files'] == [item]
+    cr.prepare_component(component, tmp_path, endpoint=endpoint)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('tampered', [False, True])
+def test_modelscope_download_verifies_bytes_before_publication(tmp_path, monkeypatch, tampered):
+    payload = b'official'
+    revision = 'b' * 40
+    item = {'path': 'adapter_model.bin', 'size': len(payload),
+            'sha256': hashlib.sha256(payload).hexdigest()}
+    component = {'repo_id': 'author/model', 'provider': 'modelscope',
+                 'revision': revision, 'files': [item]}
+    destination = tmp_path / 'author--model' / revision
+    destination.mkdir(parents=True)
+    partial = destination / '.adapter_model.bin.incomplete'
+    partial.write_bytes(payload[:3])
+
+    def run(command, *, check):
+        assert check
+        assert command[command.index('--continue-at') + 1] == '-'
+        assert Path(command[command.index('--output') + 1]) == partial
+        assert partial.read_bytes() == payload[:3]
+        url = urlsplit(command[-1])
+        assert (url.scheme, url.netloc, url.path) == (
+            'https', 'modelscope.cn', '/api/v1/models/author/model/repo')
+        assert parse_qs(url.query) == {'Revision': [revision], 'FilePath': [item['path']]}
+        partial.write_bytes(b'tampered' if tampered else payload)
+
+    monkeypatch.setattr(cr.subprocess, 'run', run)
+    monkeypatch.setattr(cr.shutil, 'disk_usage', lambda _: SimpleNamespace(free=20 * 1024**3))
+    target = destination / item['path']
+    if tampered:
+        with pytest.raises(ValueError, match='pinned size/SHA256'):
+            cr.prepare_component(component, tmp_path)
+        assert not target.exists()
+        assert not (destination / 'verified_files.json').exists()
+    else:
+        prepared = cr.prepare_component(component, tmp_path)
+        assert target.read_bytes() == payload
+        assert not partial.exists()
+        assert cr.read_json(prepared['receipt'])['files'] == [item]
 
 
 def test_symlink_escape_path_rejected(tmp_path):
