@@ -2,6 +2,14 @@
 
 本流程只加载已核实的公开参数，重新执行当前五套benchmark，不重新训练论文方法。
 
+2026-11-07 词法重评使用独立目录 `/root/autodl-tmp/output/released_baseline_reproduction_object_local_20261107` 和本地表 `paper/MLLM幻觉缓解_复现成绩_ObjectHal词法.csv`。计划由 `prepare --object-mode local` 创建。每个模型完成11个阶段后入表，其中 ObjectHal 用 COCO 词表与标注计算 CHAIR，MMHal 和 QA90 使用 DeepSeek。仅有原报成绩的行在新表的 MMHal、ObjectHal 列留空。OURS 的 ObjectHal 复用5000次推理检查点的300条回答，并按当前标注重算。
+
+本轮沿用 OPA-DPO-7B 的跳过指令，优先运行上轮耗尽显存的三个 LLaVA-13B 方法。每次加载一个模型。QA90、POPE 和 AMBER 的批次上限为4，MMHal 和 ObjectHal 用单图。CUDA 显存不足时同一阶段减半批次重试，生成记录保存缩批次数和峰值显存。两项 Qwen 使用 SDPA，模型清单保存在运行目录的 `setup/model_manifest.json`。
+
+```text
+python run/supervise_release_reproduction.py --output-dir /root/autodl-tmp/output/released_baseline_reproduction_object_local_20261107 --network-turbo --batch-size 4
+```
+
 ## 表格与备份
 
 - 原论文表：`paper/MLLM幻觉缓解_实验对比.csv`，保留用户编辑，不由重评脚本覆盖。

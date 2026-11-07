@@ -68,10 +68,13 @@ def main(argv=None):
     p.add_argument('--cache-root',type=Path,default=Path('/root/autodl-tmp/cache/released-baselines'))
     p.add_argument('--qwen-env',type=Path,default=Path('/root/autodl-tmp/envs/mvpg-qwen-release'))
     p.add_argument('--env-file',type=Path,default=REPO/'.env')
+    p.add_argument('--batch-size',type=int,default=16,help='Maximum generation batch size passed to each model.')
     p.add_argument('--endpoint',default=None)
     p.add_argument('--network-turbo',action='store_true',help='Enable AutoDL academic acceleration and bypass the judge API host.')
     p.add_argument('--wait',action='store_true',help='Wait for an active supervisor, then resume unfinished jobs once.')
     args=p.parse_args(argv)
+    if args.batch_size < 1:
+        p.error('--batch-size must be positive')
     args.endpoint = args.endpoint or ('https://huggingface.co' if args.network_turbo else 'https://hf-mirror.com')
     root=args.output_dir.resolve();details=root/'details';details.mkdir(parents=True,exist_ok=True)
     supervisor=details/'supervisor';supervisor.mkdir(exist_ok=True)
@@ -91,6 +94,7 @@ def main(argv=None):
         env.update(HF_ENDPOINT=args.endpoint,HF_HUB_DOWNLOAD_TIMEOUT='600',HF_HUB_ETAG_TIMEOUT='60',
                    HF_HOME='/root/autodl-tmp/cache/huggingface',XDG_CACHE_HOME='/root/autodl-tmp/cache',
                    PIP_CACHE_DIR='/root/autodl-tmp/cache/pip',TOKENIZERS_PARALLELISM='false')
+        env.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
         qpython=args.qwen_env/'bin/python'
         if not qpython.is_file():
             subprocess.run([sys.executable,'-m','venv','--system-site-packages',str(args.qwen_env)],check=True)
@@ -106,10 +110,12 @@ def main(argv=None):
         common=[sys.executable,'-u',str(REPO/'run/reproduce_comparison.py'),'run',
                 '--output-dir',str(root),'--data-root',str(args.data_root),'--cache-root',str(args.cache_root),
                 '--env-file',str(args.env_file),'--endpoint',args.endpoint,
+                '--batch-size',str(args.batch_size),
                 '--llava-python',sys.executable,'--qwen-python',str(qpython)]
         with (supervisor/'queue.log').open('a',encoding='utf-8') as log:
             atomic_json(status,{'status':'running_llava','pid':os.getpid(),'qwen_install_pid':install.pid,
-                                'llava_jobs':llava,'qwen_jobs':qwen})
+                                'llava_jobs':llava,'qwen_jobs':qwen,'batch_size':args.batch_size,
+                                'object_mode':plan.get('object_mode','gpt')})
             left=subprocess.run([*common,'--jobs',','.join(llava)],env=env,cwd=REPO,stdout=log,stderr=subprocess.STDOUT)
             code=install.wait();setup_log.close()
             if code==0:

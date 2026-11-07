@@ -201,3 +201,24 @@ def test_completed_metric_units_are_explicit():
     assert row['POPE-Adversarial(3000) Acc up (%)']=='50.0'
     assert row['MMHal(96) HalRate down (0-1)']=='0.5'
     assert row['AMBER(1004) CHAIR down (%)']=='0.5'
+
+
+def test_lexical_plan_and_result_exclude_gpt_object_scores(tmp_path):
+    source, manifest, _ = fixture_table(tmp_path)
+    plan = cr.make_plan(source, manifest, tmp_path/'run', object_mode='local')
+    assert plan['object_mode'] == 'local'
+    assert all(plan['rows'][2][k] == '' for k in (*cr.OBJECT_COLUMNS, *cr.MMHAL_COLUMNS))
+    assert plan['rows'][2]['AMBER(1004) Cover up (%)'] == '9'
+    with pytest.raises(ValueError, match='mode changed'):
+        cr.make_plan(source, manifest, tmp_path/'run')
+
+    spec, result = complete_result()
+    with pytest.raises(ValueError, match='mode differs'):
+        cr.validate_complete_result(result, spec, object_mode='local')
+    result['object_mode'] = 'local'
+    result['stages'].pop('object_score_gpt')
+    result['metrics'].update(object_hal_local_chairs=12.5, object_hal_local_chairi=3.7)
+    cr.validate_complete_result(result, spec, object_mode='local')
+    row = {}
+    cr.fill_metrics(row, result['metrics'], object_mode='local')
+    assert [row[k] for k in cr.OBJECT_COLUMNS] == ['12.5', '3.7']

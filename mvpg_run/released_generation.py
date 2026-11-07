@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import base64
 import copy
+import gc
 import io
 import json
 from pathlib import Path
@@ -102,7 +103,54 @@ def answer_record(benchmark, row, index, text, model_id, *, image_path=None):
     return result
 
 
-def llava_results(bundle, benchmark, rows, data_root, batch_size):
+def retry_cuda_batches(predict_batch, device, audit=None):
+    """Reduce only the batch size after CUDA OOM and keep decoded answers in order."""
+    import torch
+
+    if audit is None:
+        audit = {}
+    audit.update(cuda_oom_retries=0, cuda_oom_reductions=[], successful_batch_counts={})
+    is_cuda = torch.device(device).type == "cuda"
+    batch_limit = None
+
+    def predict(batch):
+        nonlocal batch_limit
+        answers = []
+        start = 0
+        while start < len(batch):
+            size = min(len(batch) - start, batch_limit or len(batch))
+            try:
+                decoded = list(predict_batch(batch[start:start + size]))
+            except torch.cuda.OutOfMemoryError as error:
+                if not is_cuda:
+                    raise
+                if size == 1:
+                    index = batch[start]["index"]
+                    raise torch.cuda.OutOfMemoryError(
+                        f"CUDA OOM at batch size 1 for source row {index}: {error}") from error
+            else:
+                if len(decoded) != size:
+                    raise ValueError("Batch prediction count does not match input count")
+                counts = audit["successful_batch_counts"]
+                counts[size] = counts.get(size, 0) + 1
+                answers.extend(decoded)
+                start += size
+                continue
+
+            # Run cleanup outside the except block so the failed traceback
+            # has released its references to tensors before the next attempt.
+            gc.collect()
+            torch.cuda.empty_cache()
+            batch_limit = size // 2
+            audit["cuda_oom_retries"] += 1
+            audit["cuda_oom_reductions"].append({"attempted_size": size, "retry_size": batch_limit})
+            print(f"CUDA OOM: reducing the generation batch from {size} to {batch_limit}", flush=True)
+        return answers
+
+    return predict
+
+
+def llava_results(bundle, benchmark, rows, data_root, batch_size, *, batch_audit=None):
     from llava.constants import IMAGE_TOKEN_INDEX, DEFAULT_IMAGE_TOKEN, DEFAULT_IM_START_TOKEN, DEFAULT_IM_END_TOKEN
     from llava.conversation import conv_templates, SeparatorStyle
     from llava.mm_utils import tokenizer_image_token
@@ -130,11 +178,12 @@ def llava_results(bundle, benchmark, rows, data_root, batch_size):
             device=bundle.device, compute_dtype=bundle.dtype, temperature=0.0, num_beams=1)
     # The existing MMHal/ObjectHal evaluators are singleton; preserve this.
     effective = 1 if benchmark in {"mmhal", "object"} else batch_size
-    return ordered_batch_map(prepared(), predict, batch_size=effective,
+    return ordered_batch_map(prepared(), retry_cuda_batches(predict, bundle.device, batch_audit),
+                             batch_size=effective,
                              batch_key=lambda item: (item["input_ids"].numel(), item["max_new_tokens"]))
 
 
-def qwen_results(bundle, benchmark, rows, data_root, batch_size):
+def qwen_results(bundle, benchmark, rows, data_root, batch_size, *, batch_audit=None):
     import torch
     processor = bundle.image_processor
     # Follows the official Qwen2.5-VL model card's native chat+processor API.
@@ -161,7 +210,8 @@ def qwen_results(bundle, benchmark, rows, data_root, batch_size):
         return [text.strip() for text in processor.batch_decode(outputs[:, prefix_length:],
                 skip_special_tokens=True, clean_up_tokenization_spaces=False)]
     effective = 1 if benchmark in {"mmhal", "object"} else batch_size
-    return ordered_batch_map(prepared(), predict, batch_size=effective,
+    return ordered_batch_map(prepared(), retry_cuda_batches(predict, bundle.device, batch_audit),
+                             batch_size=effective,
                              batch_key=lambda item: item["max_new_tokens"])
 
 
@@ -183,8 +233,9 @@ def main(argv=None):
     source = sources(args.data_root)[args.benchmark]
     rows = read_questions(args.benchmark, source)
     bundle = load_released_model(spec, device=args.device)
+    batch_audit = {}
     predictions = (llava_results if bundle.backend == "llava15" else qwen_results)(
-        bundle, args.benchmark, rows, args.data_root, args.batch_size)
+        bundle, args.benchmark, rows, args.data_root, args.batch_size, batch_audit=batch_audit)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     completed = []
     with args.output.open("x", encoding="utf-8", newline="\n") as stream:
@@ -209,10 +260,18 @@ def main(argv=None):
                "answer_sha256": sha256(args.output), "model_id": spec["id"], "backend": bundle.backend,
                "batch_size_requested": args.batch_size,
                "batch_size_effective": 1 if args.benchmark in {"mmhal", "object"} else args.batch_size,
+               "batch_execution": batch_audit,
                "generation": {"temperature": 0.0, "num_beams": 1, "image_aspect_ratio": "pad" if bundle.backend == "llava15" else "native_processor",
                               "max_new_tokens": 64 if args.benchmark == "pope" else 1024,
                               "precision": "bfloat16", "chat_template": "llava_v1" if bundle.backend == "llava15" else "native_qwen25vl"},
                "load_audit": bundle.audit}
+    import torch
+
+    if torch.device(bundle.device).type == "cuda":
+        receipt["cuda_memory_peak_mib"] = {
+            "allocated": round(torch.cuda.max_memory_allocated(bundle.device) / 2**20, 2),
+            "reserved": round(torch.cuda.max_memory_reserved(bundle.device) / 2**20, 2),
+        }
     receipt_path = Path(str(args.output) + ".generation.json")
     with receipt_path.open("x", encoding="utf-8") as stream:
         json.dump(receipt, stream, ensure_ascii=False, indent=2)

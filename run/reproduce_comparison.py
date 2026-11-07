@@ -19,6 +19,7 @@ def main(argv=None):
     parser.add_argument('--source-csv',type=Path)
     parser.add_argument('--manifest',type=Path,default=REPO/'run/released_baselines.json')
     parser.add_argument('--existing-ours',type=Path)
+    parser.add_argument('--object-mode',choices=['gpt','local'],help='ObjectHal scoring mode for a new plan. Existing plans retain their mode.')
     parser.add_argument('--table-mirror',type=Path)
     parser.add_argument('--data-root',type=Path,default=Path('/root/autodl-tmp/data/eval'))
     parser.add_argument('--cache-root',type=Path,default=Path('/root/autodl-tmp/cache/released-baselines'))
@@ -35,8 +36,11 @@ def main(argv=None):
     with run_lock(root/'details'):
         if args.action=='prepare':
             if not args.source_csv:parser.error('prepare requires --source-csv')
-            plan=make_plan(args.source_csv,read_json(args.manifest),root,existing_ours=args.existing_ours)
+            plan=make_plan(args.source_csv,read_json(args.manifest),root,existing_ours=args.existing_ours,
+                           object_mode=args.object_mode or 'gpt')
         else:plan=read_json(root/'details/plan.json')
+        if args.object_mode and args.object_mode != plan.get('object_mode','gpt'):
+            parser.error('Requested ObjectHal mode differs from the saved plan')
         selected_ids = set(args.jobs.split(',')) if args.jobs else None
         if selected_ids and selected_ids - {j['id'] for j in plan['jobs']}:
             parser.error('Unknown model job IDs: ' + ', '.join(sorted(selected_ids - {j['id'] for j in plan['jobs']})))

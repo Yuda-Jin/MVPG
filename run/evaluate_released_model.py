@@ -25,15 +25,17 @@ from run.summarize_eval_results import parse_log, validate_artifact
 
 BENCHMARKS = retention.BENCHMARKS
 COUNTS = {"qa": 90, "mmhal": 96, "pope": 3000, "amber": 1004, "object": 300}
+OBJECT_MODES = ("gpt", "local")
 STAGES = tuple(name for bench in BENCHMARKS for name in (
     ("qa_generate", "qa_review", "qa_score") if bench == "qa" else
     ("object_generate", "object_score_local", "object_score_gpt") if bench == "object" else
     (bench + "_generate", bench + "_score")))
-REQUIRED_METRICS = (
+COMMON_REQUIRED_METRICS = (
     "llava_bench_gpt_score", "mmhal_avg_score", "mmhal_hallucination_rate",
     "pope_adv_accuracy", "pope_adv_precision", "amber_chair", "amber_cover",
-    "amber_hal", "amber_cog", "object_hal_gpt_chairs", "object_hal_gpt_chairi",
+    "amber_hal", "amber_cog",
 )
+REQUIRED_METRICS = COMMON_REQUIRED_METRICS + ("object_hal_gpt_chairs", "object_hal_gpt_chairi")
 _CONFIG_FILES = {
     "config.json", "adapter_config.json", "generation_config.json",
     "preprocessor_config.json", "processor_config.json", "tokenizer_config.json",
@@ -199,7 +201,7 @@ def make_protocol(args, env):
     data_files = list(paths.values()) + [base / name for name in (
         "llava/qa90_gpt4_answer.jsonl", "table/caps_boxes_coco2014_val_80.jsonl", "table/rule.json",
         "AMBER_data/annotations.json", "AMBER_data/relation.json", "AMBER_data/safe_words.txt",
-        "AMBER_data/metrics.txt")]
+        "AMBER_data/metrics.txt", "object_hal/synonyms_refine.txt")]
     data_files += [args.data_root / "coco/annotations" / name for name in (
         "captions_train2014.json", "captions_val2014.json", "instances_train2014.json", "instances_val2014.json")]
     scorer_files = [base / name for name in (
@@ -221,6 +223,7 @@ def make_protocol(args, env):
     protocol = {"schema": "released_model_evaluation_v1", "model": model,
         "model_spec_sha256": sha(args.model_spec), "training_step": None,
         "data_root": str(args.data_root), "batch_size": args.batch_size,
+        "object_mode": args.object_mode,
         "generation": generation_settings(model["backend"]),
         "scope": {"qa": 90, "mmhal": 96, "pope_adversarial": 3000,
                   "amber_generative": 1004, "object": 300},
@@ -238,6 +241,13 @@ def make_protocol(args, env):
 class ReleasedEvaluation:
     def __init__(self, args, protocol, env):
         self.args, self.protocol, self.env = args, protocol, env
+        self.object_mode = protocol.get("object_mode", "gpt")
+        require(self.object_mode in OBJECT_MODES, "Unknown ObjectHal scoring mode")
+        self.stages = STAGES
+        self.required_metrics = REQUIRED_METRICS
+        if self.object_mode == "local":
+            self.stages = tuple(name for name in STAGES if name != "object_score_gpt")
+            self.required_metrics = COMMON_REQUIRED_METRICS + ("object_hal_local_chairs", "object_hal_local_chairi")
         self.root = args.output_dir
         self.details = self.root / "details"
         self.paths = retention.sources(args.data_root)
@@ -248,7 +258,7 @@ class ReleasedEvaluation:
         require(self.state.get("protocol_sha256") == protocol["protocol_sha256"] and
                 self.state.get("model_id") == protocol["model"]["id"],
                 "Evaluation state belongs to another model or protocol")
-        require(set(self.state.get("stages", {})) <= set(STAGES), "Unexpected evaluation stages")
+        require(set(self.state.get("stages", {})) <= set(self.stages), "Unexpected evaluation stages")
 
     def paths_for(self, bench):
         for name in ("answers", "reviews", "logs"):
@@ -261,7 +271,7 @@ class ReleasedEvaluation:
         self.publish()
 
     def stage(self, name, command, inputs, outputs, validate, env=None):
-        require(name in STAGES, "Unknown released evaluation stage")
+        require(name in self.stages, "Unknown released evaluation stage")
         self.paths_for(name.split("_")[0])
         log = self.details / "logs" / (name + ".log")
         fingerprint = {"command": command, "protocol_sha256": self.protocol["protocol_sha256"],
@@ -373,7 +383,8 @@ class ReleasedEvaluation:
             keys = ["amber_" + k for k in ("chair", "cover", "hal", "cog")]
             name, inputs, outputs = "amber_score", [answer], []
         else:
-            for mode in ("local", "gpt"):
+            modes = ("local", "gpt") if self.object_mode == "gpt" else ("local",)
+            for mode in modes:
                 object_review = self.details / "reviews" / ("object_" + mode + ".json")
                 name = "object_score_" + mode
                 log = self.details / "logs" / (name + ".log")
@@ -423,10 +434,10 @@ class ReleasedEvaluation:
                    for bench in BENCHMARKS if self.record_valid(bench + "_generate")}
         complete = self.state["status"] == "completed"
         if complete:
-            require(set(self.state["stages"]) == set(STAGES) and
+            require(set(self.state["stages"]) == set(self.stages) and
                     all(v.get("status") == "completed" for v in self.state["stages"].values()),
-                    "A complete released evaluation needs exactly twelve completed stages")
-            require(all(k in metrics and math.isfinite(metrics[k]) for k in REQUIRED_METRICS),
+                    f"A complete {self.object_mode} evaluation needs exactly {len(self.stages)} completed stages")
+            require(all(k in metrics and math.isfinite(metrics[k]) for k in self.required_metrics),
                     "A complete released evaluation needs all eleven metrics")
             for stage in self.state["stages"].values():
                 require(stage["outputs_sha256"] == {p: sha(p) for p in stage["outputs_sha256"]},
@@ -435,6 +446,7 @@ class ReleasedEvaluation:
             "result_source": "officialweights_retest", "model": self.protocol["model"], "training_step": None,
             "model_spec_sha256": self.protocol["model_spec_sha256"], "judge": self.protocol["judge"],
             "scope": self.protocol["scope"], "generation": self.protocol["generation"],
+            "object_mode": self.object_mode,
             "batch_size": self.protocol["batch_size"], "metrics": metrics, "response_lengths": lengths,
             "protocol_sha256": self.protocol["protocol_sha256"],
             "sources_sha256": self.protocol["sources_sha256"],
@@ -446,10 +458,10 @@ class ReleasedEvaluation:
                 "QA90 is a small capability diagnostic, not a comprehensive general capability evaluation."]}
         retention.dump(self.root / "results.json", report)
         text = ["# Official model re-evaluation", "", f"Model: `{self.protocol['model']['id']}`. Status: **{self.state['status']}**.",
-                f"Judge: `{self.protocol['judge']['model']}`. Training update count: not reported / not inferred.",
+                f"QA90 and MMHal judge: `{self.protocol['judge']['model']}`. ObjectHal scoring: `{self.object_mode}`.",
                 "", "| Metric | Value |", "| --- | ---: |"]
         for key, title, scale in retention.METRICS:
-            if key in REQUIRED_METRICS:
+            if key in self.required_metrics:
                 text.append(f"| {title} | {'—' if key not in metrics else f'{metrics[key] * scale:.2f}'} |")
         text += ["", "| Benchmark | Mean answer words |", "| --- | ---: |"]
         text += [f"| {b} | {lengths[b]['mean_words']:.2f} |" for b in BENCHMARKS if b in lengths]
@@ -481,6 +493,8 @@ def parse_args(argv=None):
     parser.add_argument("--data-root", required=True, type=Path)
     parser.add_argument("--env-file", type=Path, default=REPO / ".env")
     parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--object-mode", choices=OBJECT_MODES, default="gpt",
+                        help="ObjectHal scoring mode. Local uses the COCO vocabulary. GPT also computes the local diagnostic.")
     args = parser.parse_args(argv)
     if args.batch_size < 1:
         parser.error("--batch-size must be positive")

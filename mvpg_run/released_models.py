@@ -331,14 +331,18 @@ def load_released_model(spec, *, device="cuda"):
             from transformers import Qwen2_5_VLForConditionalGeneration, AutoProcessor
         except ImportError as exc:
             raise RuntimeError("Qwen2.5-VL requires a separate Transformers environment exposing Qwen2_5_VLForConditionalGeneration") from exc
+        attention = options.get("attn_implementation", "eager")
+        if attention not in {"eager", "sdpa"}:
+            raise ValueError("Unsupported Qwen attention implementation")
         model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
             str(base), torch_dtype=dtype, device_map={"": device},
-            attn_implementation="eager", local_files_only=True)
+            attn_implementation=attention, local_files_only=True)
         processor_options = {key: options[key] for key in ("min_pixels", "max_pixels") if key in options}
         processor = AutoProcessor.from_pretrained(str(base), local_files_only=True, **processor_options)
         processor.tokenizer.padding_side = "left"
         tokenizer = processor.tokenizer
         audit["native_processor"] = processor_options
+        audit["attn_implementation"] = attention
         if release is not None:
             model, audit["adapter_load"] = attach_adapter(model, release)
     model.requires_grad_(False)

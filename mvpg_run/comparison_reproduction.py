@@ -37,6 +37,8 @@ METRICS = {
 EXTRA_COLUMNS = ['Reproduction Status', 'Official Weights', 'Weights Revision',
                  'Evaluation ID', 'Protocol SHA256']
 TERMINAL_JOB_STATUSES = {'completed', 'skipped_user'}
+OBJECT_COLUMNS = ('ObjectHal(300) CHAIRs down (%)', 'ObjectHal(300) CHAIRi down (%)')
+MMHAL_COLUMNS = ('MMHal(96) Score up', 'MMHal(96) HalRate down (0-1)')
 
 
 def read_json(path):
@@ -74,7 +76,9 @@ def row_key(row):
     return row['Base Model'], row['Algorithm'], row.get('Variant', '')
 
 
-def make_plan(source_csv, manifest, output_dir, *, existing_ours=None):
+def make_plan(source_csv, manifest, output_dir, *, existing_ours=None, object_mode='gpt'):
+    if object_mode not in ('gpt', 'local'):
+        raise ValueError('Unknown ObjectHal scoring mode.')
     source_csv, output_dir = Path(source_csv).resolve(), Path(output_dir).resolve()
     details = output_dir / 'details'
     details.mkdir(parents=True, exist_ok=True)
@@ -86,6 +90,8 @@ def make_plan(source_csv, manifest, output_dir, *, existing_ours=None):
         digest = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
         if prior['manifest_sha256'] != digest:
             raise ValueError('Pinned model manifest changed; create a new output directory.')
+        if prior.get('object_mode', 'gpt') != object_mode:
+            raise ValueError('ObjectHal scoring mode changed; create a new output directory.')
         return prior
     with source_csv.open(encoding='utf-8-sig', newline='') as handle:
         reader = csv.DictReader(handle)
@@ -97,8 +103,9 @@ def make_plan(source_csv, manifest, output_dir, *, existing_ours=None):
     specs = {s['id']: copy.deepcopy(s) for s in manifest['jobs']}
     lookup = {(s['base_model']['repo_id'], s['algorithm']): s['id'] for s in specs.values()}
     jobs = []
+    extra_columns = EXTRA_COLUMNS + (['ObjectHal Mode'] if object_mode == 'local' else [])
     for index, row in enumerate(rows):
-        for column in EXTRA_COLUMNS:
+        for column in extra_columns:
             row[column] = ''
         job_id = lookup.get((row['Base Model'], row['Algorithm']))
         if row['Algorithm'].upper() == 'OURS':
@@ -121,6 +128,8 @@ def make_plan(source_csv, manifest, output_dir, *, existing_ours=None):
             row['Weights Revision'] = release['revision']
             row['Evaluation ID'] = job_id
             row['Evaluation Judge'] = '待统一评测'
+            if object_mode == 'local':
+                row['ObjectHal Mode'] = 'local_lexical'
             row['Source URL'] = row['Official Weights']
             row['Source Table'] = row['Source Path'] = ''
             row['Notes'] = '官方参数统一重评；完成前指标留空，下载或评测失败不回填论文分数。'
@@ -132,12 +141,17 @@ def make_plan(source_csv, manifest, output_dir, *, existing_ours=None):
             reason = ('作者适配器存在，但论文最终参数身份未核实' if row['Algorithm'] == 'LVLM-OnPolicy'
                       else '未核实可下载的官方训练后参数')
             row['Notes'] = (row.get('Notes', '') + '；' if row.get('Notes') else '') + reason + '，保留原论文值；不是本项目统一裁判复现成绩。'
+            if object_mode == 'local':
+                for column in (*OBJECT_COLUMNS, *MMHAL_COLUMNS):
+                    row[column] = ''
+                row['Notes'] += ' 本表的MMHal和ObjectHal列仅登记当前评估口径下的成绩。'
     snapshot = details / 'source.csv'
     snapshot.write_bytes(source_csv.read_bytes())
     plan = {'schema': 'comparison_reproduction_plan_v1', 'created_at': datetime.now(timezone.utc).isoformat(),
             'source_sha256': sha256(source_csv), 'source_name': source_csv.name,
             'manifest_sha256': hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest(),
-            'scope': SCOPE, 'headers': headers + [c for c in EXTRA_COLUMNS if c not in headers],
+            'scope': SCOPE, 'object_mode': object_mode,
+            'headers': headers + [c for c in extra_columns if c not in headers],
             'rows': rows, 'jobs': jobs, 'result_table': 'results.csv', 'existing_ours': None}
     if existing_ours:
         ours = read_json(existing_ours)
@@ -149,18 +163,23 @@ def make_plan(source_csv, manifest, output_dir, *, existing_ours=None):
         if len(matches) != 1:
             raise ValueError('Existing 7B OURS result needs exactly one matching CSV row.')
         row = matches[0]
-        fill_metrics(row, checkpoint['metrics'])
+        fill_metrics(row, checkpoint['metrics'], object_mode=object_mode)
         row.update({'Result Source': 'existing_completed_ours', 'Reproduction Status': 'completed_existing',
                     'Evaluation Judge': ours['judge']['model'], 'Evaluation ID': 'ours_existing_llava15_7b',
                     'Source Path': str(existing_ours), 'Notes': '已有完整5000次推理终点评测；非本轮新训练或新基线复现。'})
+        if object_mode == 'local':
+            row['ObjectHal Mode'] = 'local_lexical'
+            row['Notes'] += ' ObjectHal取该次终点评测的本地词法分支。'
         plan['existing_ours'] = {'source_sha256': sha256(existing_ours), 'checkpoint': checkpoint['checkpoint'],
                                  'judge': ours['judge'], 'scope': ours['scope']}
     atomic_json(plan_path, plan)
     return plan
 
 
-def fill_metrics(row, metrics):
+def fill_metrics(row, metrics, *, object_mode='gpt'):
     for column, (name, multiplier) in METRICS.items():
+        if object_mode == 'local' and column in OBJECT_COLUMNS:
+            name = name.replace('object_hal_gpt_', 'object_hal_local_')
         value = metrics.get(name)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError('Missing or invalid completed metric: ' + name)
@@ -293,20 +312,24 @@ def prepare_component(component, cache_root, *, endpoint=None):
     return component
 
 
-def validate_complete_result(result, spec):
+def validate_complete_result(result, spec, *, object_mode='gpt'):
     if result.get('schema') != 'released_model_evaluation_v1' or result.get('status') != 'completed':
         raise ValueError('Release evaluation is not fully completed.')
     if result.get('training_step') is not None or result.get('model', {}).get('id') != spec['id']:
         raise ValueError('Evaluation model identity or training-step semantics differ.')
     if result.get('scope') != SCOPE:
         raise ValueError('Evaluation benchmark counts differ.')
+    if result.get('object_mode', 'gpt') != object_mode:
+        raise ValueError('ObjectHal scoring mode differs.')
     stages = result.get('stages', {})
     expected = {'qa_generate','qa_review','qa_score','mmhal_generate','mmhal_score',
                 'pope_generate','pope_score','amber_generate','amber_score',
                 'object_generate','object_score_local','object_score_gpt'}
+    if object_mode == 'local':
+        expected.remove('object_score_gpt')
     normalized = {name.split('/')[-1]: record for name, record in stages.items()}
     if set(normalized) != expected or not all(r.get('status') == 'completed' for r in normalized.values()):
-        raise ValueError('Exactly twelve completed benchmark stages are required.')
+        raise ValueError(f'Exactly {len(expected)} completed benchmark stages are required.')
     model = result['model']
     for key in ('base_model','release'):
         actual, requested = model.get(key), spec.get(key)
@@ -315,7 +338,7 @@ def validate_complete_result(result, spec):
         if requested and any(actual.get(k) != requested.get(k) for k in ('repo_id','revision')):
             raise ValueError('Evaluation belongs to different model bytes/revision.')
     probe = {}
-    fill_metrics(probe, result.get('metrics', {}))
+    fill_metrics(probe, result.get('metrics', {}), object_mode=object_mode)
     return result
 
 
@@ -329,6 +352,7 @@ def publish(plan, output_dir, *, table_mirror=None):
         counts[job['status']] = counts.get(job['status'], 0) + 1
     atomic_json(output_dir / 'details/job_status.json', {
         'schema': 'comparison_reproduction_status_v1', 'updated_at': datetime.now(timezone.utc).isoformat(),
+        'object_mode': plan.get('object_mode', 'gpt'),
         'counts': counts, 'jobs': [{k:v for k,v in j.items() if k != 'spec'} for j in plan['jobs']],
         'paper_fallback_rows': sum(r.get('Reproduction Status') == 'paper_only' for r in plan['rows'])})
     atomic_json(output_dir / 'details/plan.json', plan)
@@ -343,13 +367,14 @@ def run_queue(plan, output_dir, *, data_root, cache_root, env_file, project_root
               selected_ids=None, continue_on_error=True):
     output_dir, project_root = Path(output_dir).resolve(), Path(project_root).resolve()
     backend_pythons = python_by_backend or {}
+    object_mode = plan.get('object_mode', 'gpt')
     for job in plan['jobs']:
         if selected_ids and job['id'] not in selected_ids:
             continue
         if job['status'] == 'skipped_user':
             continue
         if job['status'] == 'completed':
-            validate_complete_result(read_json(job['results_path']), job['spec'])
+            validate_complete_result(read_json(job['results_path']), job['spec'], object_mode=object_mode)
             continue
         row = plan['rows'][job['row_index']]
         job['attempts'] += 1
@@ -371,7 +396,7 @@ def run_queue(plan, output_dir, *, data_root, cache_root, env_file, project_root
             command = [executable, '-u', str(project_root/'run/evaluate_released_model.py'),
                        '--model-spec',str(spec_path),'--output-dir',str(evaluation),
                        '--data-root',str(data_root),'--env-file',str(env_file),
-                       '--batch-size',str(batch_size)]
+                       '--batch-size',str(batch_size),'--object-mode',object_mode]
             log_path = output_dir/'details/logs'/(job['id']+'.log')
             log_path.parent.mkdir(parents=True,exist_ok=True)
             with log_path.open('a',encoding='utf-8') as stream:
@@ -380,17 +405,19 @@ def run_queue(plan, output_dir, *, data_root, cache_root, env_file, project_root
             if result.returncode:
                 raise RuntimeError(f'Evaluation exited {result.returncode}; see {log_path}')
             result_path = evaluation/'results.json'
-            result = validate_complete_result(read_json(result_path),spec)
+            result = validate_complete_result(read_json(result_path),spec,object_mode=object_mode)
             comparable = {k: result[k] for k in ('judge', 'scope', 'sources_sha256',
                                                 'images_sha256', 'scoring_implementation_sha256')}
             if plan.get('shared_evaluation_protocol') is not None and plan['shared_evaluation_protocol'] != comparable:
                 raise ValueError('Benchmark inputs, scoring code or judge differ from the completed comparison cohort.')
             plan.setdefault('shared_evaluation_protocol', comparable)
-            fill_metrics(row,result['metrics'])
+            fill_metrics(row,result['metrics'],object_mode=object_mode)
             row.update({'Result Source':'officialweights_retest','Reproduction Status':'completed',
                         'Evaluation Judge':result['judge']['model'], 'Source Path':str(result_path),
                         'Protocol SHA256':result.get('protocol_sha256',''),
                         'Notes':'官方发布参数在当前统一五套benchmark/DeepSeek裁判流程下重评；非重新训练复现。'})
+            if object_mode == 'local':
+                row['Notes'] = '官方权重重评。ObjectHal使用本地词法，MMHal与QA90使用DeepSeek。'
             job.update(status='completed',results_path=str(result_path),results_sha256=sha256(result_path),
                        finished_at=datetime.now(timezone.utc).isoformat())
             job.pop('error',None)
