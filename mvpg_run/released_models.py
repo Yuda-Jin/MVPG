@@ -286,8 +286,12 @@ def consume_legacy_rotary_buffers(state, expected, rotary_buffers):
     for name in consumed:
         value, generated = state[name], rotary_buffers[name].detach().cpu()
         if (not isinstance(value, torch.Tensor) or value.shape != generated.shape
-                or not value.is_floating_point() or not torch.isfinite(value).all().item()
-                or not torch.equal(value.to(generated.dtype), generated)):
+                or not value.is_floating_point() or not torch.isfinite(value).all().item()):
+            raise ValueError(f"Legacy rotary buffer differs from the model configuration: {name}")
+        # Older releases serialize this deterministic buffer in the saved
+        # model dtype. Compare exactly after rounding to the coarser dtype.
+        dtype = max((value.dtype, generated.dtype), key=lambda d: torch.finfo(d).eps)
+        if not torch.equal(value.to(dtype), generated.to(dtype)):
             raise ValueError(f"Legacy rotary buffer differs from the model configuration: {name}")
     return consumed
 

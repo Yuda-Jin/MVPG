@@ -91,12 +91,13 @@ def test_sft_full_checkpoint_audits_embedded_vision_and_legacy_rotary(tmp_path):
     model.model.layers = torch.nn.ModuleList([torch.nn.Module()])
     model.model.layers[0].self_attn = torch.nn.Module()
     model.model.layers[0].self_attn.rotary_emb = torch.nn.Module()
-    model.model.layers[0].self_attn.rotary_emb.register_buffer('inv_freq', torch.tensor([1., .5]),
+    frequencies = torch.tensor([1., .8660254])
+    model.model.layers[0].self_attn.rotary_emb.register_buffer('inv_freq', frequencies,
                                                               persistent=False)
     model.vision_tower = torch.nn.Linear(2, 2)
     model.projector = torch.nn.Linear(2, 2)
     name = 'model.layers.0.self_attn.rotary_emb.inv_freq'
-    state = dict(model.state_dict(), **{name: torch.tensor([1., .5])})
+    state = dict(model.state_dict(), **{name: frequencies.to(torch.bfloat16)})
     file = tmp_path / 'pytorch_model.bin'
     manifest = {'files': {file.name: {}}}
     torch.save(state, file)
