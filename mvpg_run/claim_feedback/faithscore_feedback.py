@@ -190,3 +190,33 @@ def verify_record(
         item, predictions, positive_weight=positive_weight,
         negative_weight=negative_weight,
     )
+
+
+def verify_records(records, verifier, *, batch_size, image_root=".",
+                   positive_weight=1.0, negative_weight=1.0):
+    """Batch the eligible image/claim pairs and restore their per-answer order."""
+    items = [validate_record(record) if record is not None else None for record in records]
+    queries, locations = [], []
+    predictions = [{} for _ in items]
+    for index, item in enumerate(items):
+        if item is None:
+            continue
+        path = Path(item["image"])
+        if not path.is_absolute():
+            path = Path(image_root) / path
+        for claim in item["claims"]:
+            if _eligible(claim):
+                queries.append((str(path), item["question"], claim["text"]))
+                locations.append((index, claim["id"]))
+    if queries:
+        if batch_size == 1:
+            results = [verifier(*query) for query in queries]
+        else:
+            results = list(verifier.verify_batch(queries, batch_size=batch_size))
+        if len(results) != len(locations):
+            raise ValueError("FaithScore batch did not return one verdict per query")
+        for (index, claim_id), result in zip(locations, results):
+            predictions[index][claim_id] = result
+    return [None if item is None else apply_faithscore_feedback(
+        item, verdicts, positive_weight=positive_weight, negative_weight=negative_weight)
+        for item, verdicts in zip(items, predictions)]

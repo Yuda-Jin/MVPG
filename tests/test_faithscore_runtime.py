@@ -2,7 +2,9 @@ import json
 
 import pytest
 
-from mvpg_run.claim_feedback.faithscore_runtime import parse_facts, source_sentences
+from mvpg_run.claim_feedback.faithscore_runtime import (
+    CANONICAL_DECOMPOSITION_PROMPT, decomposition_messages, parse_fact_batch, parse_facts, source_sentences,
+)
 
 
 def record(text):
@@ -52,6 +54,29 @@ def test_source_offsets_preserve_whitespace_and_unicode():
     text = "\n  A café.\nA dog!"
     rows = source_sentences(text)
     assert all(text[r["start"]:r["end"]] == r["text"] for r in rows)
+
+
+def test_batched_responses_keep_local_sentence_ids_and_exact_anchors():
+    records = [record("A black dog."), dict(record("A white cat."), id="y")]
+    messages = decomposition_messages(records, CANONICAL_DECOMPOSITION_PROMPT)
+    assert json.loads(messages[-1]["content"]) == {"responses": [
+        {"id": 0, "sentences": [{"id": 0, "text": "A black dog."}]},
+        {"id": 1, "sentences": [{"id": 0, "text": "A white cat."}]},
+    ]}
+    results = parse_fact_batch(json.dumps({"responses": [
+        {"id": 1, "facts": [fact("The cat is white.", "white"), fact()]},
+        {"id": 0, "facts": [fact()]},
+    ]}), records, canonicalize_uncertainty=True)
+    assert [r["id"] for r in results] == ["x", "y"]
+    assert [r["claims"][0]["source_quotes"] for r in results] == [["black"], ["white"]]
+    assert results[1]["metadata"]["decomposition"]["rejected"][0]["reason"] == "source quote missing or ambiguous"
+
+
+@pytest.mark.parametrize("ids", [[0], [0, 0], [0, 2], [0, True]])
+def test_batched_decomposition_rejects_missing_duplicate_and_unknown_ids(ids):
+    result = json.dumps({"responses": [{"id": i, "facts": []} for i in ids]})
+    with pytest.raises(ValueError, match="response ID"):
+        parse_fact_batch(result, [record("A dog."), record("A cat.")])
 
 
 @pytest.mark.parametrize("source,text", [

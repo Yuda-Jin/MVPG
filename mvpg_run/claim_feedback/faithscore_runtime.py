@@ -12,7 +12,9 @@ import json
 import os
 from pathlib import Path
 import re
+from threading import Lock
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib import error, request
 
 from .data import validate_record
@@ -49,6 +51,15 @@ CANONICAL_PROTOCOL = dict(
     canonicalization="text-only decomposition normalizes epistemic modality; source response and exact quote provenance are preserved",
     source_mapping="exact original content anchors; uncertainty-word spans are excluded from direct token targets",
 )
+_BATCH_DECOMPOSITION_INSTRUCTION = (
+    "\nThe input contains a 'responses' array. Decompose each response independently "
+    "using only its own numbered sentences. Sentence IDs are local to that response. "
+    "Apply the previous fact schema and 40-fact limit separately to each response. "
+    'For this input, wrap the results as {"responses":[{"id":0,"facts":[...]}]}. '
+    "Include every supplied response ID exactly once, even when its facts array is empty. "
+    "Never transfer facts, entities or quotes between responses."
+)
+_DECOMPOSITION_FAILED = "atomic decomposition failed after bounded retries"
 _UNCERTAINTY_SCOPE = re.compile(
     r"\b(?:may|might|could|perhaps|possibly|probably|likely|unlikely|apparently|"
     r"maybe|potentially|presumably|seemingly|seems?|appears?|suggests?|resembles?)\b"
@@ -199,6 +210,40 @@ def parse_facts(content, generated, *, canonicalize_uncertainty=False):
     return validate_record(record)
 
 
+def decomposition_messages(records, prompt):
+    responses = [{"id": index, "sentences": [{"id": s["id"], "text": s["text"]}
+                  for s in source_sentences(record["response"])]}
+                 for index, record in enumerate(records)]
+    if len(responses) == 1:
+        data = {"sentences": responses[0]["sentences"]}
+    else:
+        data = {"responses": responses}
+        prompt += _BATCH_DECOMPOSITION_INSTRUCTION
+    return [{"role": "system", "content": prompt},
+            {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+
+
+def parse_fact_batch(content, records, *, canonicalize_uncertainty=False):
+    if len(records) == 1:
+        return [parse_facts(content, records[0], canonicalize_uncertainty=canonicalize_uncertainty)]
+    value = json.loads(content)
+    if not isinstance(value, dict) or set(value) != {"responses"} or not isinstance(value["responses"], list):
+        raise ValueError("batched decomposer must return a responses array")
+    by_id = {}
+    for entry in value["responses"]:
+        if not isinstance(entry, dict) or set(entry) != {"id", "facts"}:
+            raise ValueError("batch entry must contain id and facts")
+        index = entry["id"]
+        if type(index) is not int or not 0 <= index < len(records) or index in by_id:
+            raise ValueError("invalid or duplicate response ID in decomposition")
+        by_id[index] = entry["facts"]
+    if len(by_id) != len(records):
+        raise ValueError("missing response ID in decomposition")
+    return [parse_facts(json.dumps({"facts": by_id[index]}), record,
+                        canonicalize_uncertainty=canonicalize_uncertainty)
+            for index, record in enumerate(records)]
+
+
 def _load_environment(path):
     # Respect explicitly configured environment values. Never print secrets.
     if path and Path(path).is_file():
@@ -218,6 +263,10 @@ class FaithScoreOnlineFeedback:
         self.decomposition_prompt = (CANONICAL_DECOMPOSITION_PROMPT if self.canonicalize_uncertainty
                                      else DECOMPOSITION_PROMPT)
         self.stage_callback = lambda stage: None
+        self._journal_lock = Lock()
+        self.decomposition_batch_size = getattr(args, "decomposition_batch_size", 1)
+        self.verifier_batch_size = getattr(args, "verifier_batch_size", 1)
+        self.rollout_batch_size = getattr(args, "rollout_batch_size", 1)
         self.api_model = args.decomposer_model or os.environ.get("GPT_MODEL")
         self.api_key = os.environ.get("OPENAI_API_KEY")
         if not self.api_model or not self.api_key:
@@ -231,32 +280,37 @@ class FaithScoreOnlineFeedback:
                              decomposer_model=self.api_model,
                              endpoint=self.endpoint, verifier_model=str(args.verifier_model),
                              verifier_max_new_tokens=self.verifier.max_new_tokens)
+        if self.rollout_batch_size > 1:
+            self.protocol.update(decomposition_batch_size=self.decomposition_batch_size,
+                                 verifier_batch_size=self.verifier_batch_size,
+                                 decomposition_scheduling="parallel requests within one rollout batch")
 
     def _append(self, row):
-        self.journal.parent.mkdir(parents=True, exist_ok=True)
-        with self.journal.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+        with self._journal_lock:
+            self.journal.parent.mkdir(parents=True, exist_ok=True)
+            with self.journal.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
 
     def set_stage_callback(self, callback):
         self.stage_callback = callback
 
-    def __call__(self, generated):
-        from .faithscore_feedback import verify_record
-        self.stage_callback("atomic_decomposition")
-        sentences = source_sentences(generated["response"])
+    def _decompose(self, generated):
+        single = len(generated) == 1
         payload = {"model": self.api_model, "temperature": 0,
-            "max_tokens": self.args.decomposition_max_tokens,
-            "messages": [{"role": "system", "content": self.decomposition_prompt},
-                         {"role": "user", "content": json.dumps({"sentences": [
-                             {"id": s["id"], "text": s["text"]} for s in sentences]}, ensure_ascii=False)}]}
+            "max_tokens": self.args.decomposition_max_tokens * len(generated),
+            "messages": decomposition_messages(generated, self.decomposition_prompt)}
         if os.environ.get("JUDGE_THINKING"):
             payload["thinking"] = {"type": os.environ["JUDGE_THINKING"]}
-        raw_text, record = None, None
-        for retry in range(self.args.api_max_retries + 1):
-            entry = {"record_id": generated["id"], "phase": "decomposition", "retry": retry,
-                     "response_sha256": hashlib.sha256(generated["response"].encode()).hexdigest()}
+        hashes = [hashlib.sha256(record["response"].encode()).hexdigest() for record in generated]
+        source = ({"record_id": generated[0]["id"], "response_sha256": hashes[0]}
+                  if single else {"record_ids": [r["id"] for r in generated], "response_sha256s": hashes})
+        retries = self.args.api_max_retries if single else min(1, self.args.api_max_retries)
+        for retry in range(retries + 1):
+            entry = dict(source, phase="decomposition", retry=retry)
+            raw_text = None
+            started = time.perf_counter()
             try:
                 req = request.Request(self.endpoint, data=json.dumps(payload).encode(),
                     headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.api_key})
@@ -266,23 +320,29 @@ class FaithScoreOnlineFeedback:
                 if choice.get("finish_reason") != "stop":
                     raise ValueError("decomposition output did not finish normally")
                 raw_text = choice["message"]["content"]
-                record = parse_facts(raw_text, generated,
-                                     canonicalize_uncertainty=self.canonicalize_uncertainty)
-                entry.update(raw_text=raw_text, usage=result.get("usage"), model=result.get("model"), error=None)
+                records = parse_fact_batch(raw_text, generated,
+                                           canonicalize_uncertainty=self.canonicalize_uncertainty)
+                entry.update(raw_text=raw_text, usage=result.get("usage"), model=result.get("model"), error=None,
+                             seconds=time.perf_counter() - started)
                 self._append(entry)
-                break
+                return records
             except error.HTTPError as exc:
-                entry["error"] = f"HTTP {exc.code}"
+                entry.update(error=f"HTTP {exc.code}", seconds=time.perf_counter() - started)
                 self._append(entry)
                 if exc.code < 500 and exc.code != 429:
                     raise RuntimeError("decomposer authentication/configuration error: " + entry["error"]) from None
             except (error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
-                entry.update(error=type(exc).__name__, raw_text=raw_text)
+                entry.update(error=type(exc).__name__, raw_text=raw_text,
+                             seconds=time.perf_counter() - started)
                 self._append(entry)
-            if retry < self.args.api_max_retries:
+            if retry < retries:
                 time.sleep(min(8, 2 ** retry))
-        if record is None:
-            raise RuntimeError("atomic decomposition failed after bounded retries")
+        raise RuntimeError(_DECOMPOSITION_FAILED)
+
+    def __call__(self, generated):
+        from .faithscore_feedback import verify_record
+        self.stage_callback("atomic_decomposition")
+        record, = self._decompose([generated])
         self.stage_callback("faithscore_visual_verification")
         result = verify_record(record, self.verifier, image_root=self.args.image_root,
                                positive_weight=self.args.positive_weight,
@@ -290,6 +350,40 @@ class FaithScoreOnlineFeedback:
         result.setdefault("metadata", {})["feedback_protocol"] = self.protocol
         self._append({"record_id": generated["id"], "phase": "verified", "record": result})
         return result
+
+    def feedback_batch(self, generated):
+        from .faithscore_feedback import verify_records
+
+        def decompose_group(group):
+            try:
+                return self._decompose(group)
+            except RuntimeError as exc:
+                if str(exc) != _DECOMPOSITION_FAILED:
+                    raise
+                if len(group) == 1:
+                    return [None]
+                return [decompose_group([item])[0] for item in group]
+
+        self.stage_callback("atomic_decomposition")
+        size = self.decomposition_batch_size
+        groups = [generated[start:start + size] for start in range(0, len(generated), size)]
+        if not groups:
+            return []
+        if len(groups) == 1:
+            records = decompose_group(groups[0])
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(groups))) as executor:
+                records = [record for group in executor.map(decompose_group, groups) for record in group]
+        self.stage_callback("faithscore_visual_verification")
+        results = verify_records(records, self.verifier, batch_size=self.verifier_batch_size,
+                                 image_root=self.args.image_root,
+                                 positive_weight=self.args.positive_weight,
+                                 negative_weight=self.args.negative_weight)
+        for original, result in zip(generated, results):
+            if result is not None:
+                result.setdefault("metadata", {})["feedback_protocol"] = self.protocol
+                self._append({"record_id": original["id"], "phase": "verified", "record": result})
+        return results
 
 
 def make_feedback(args):

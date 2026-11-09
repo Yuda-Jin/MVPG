@@ -33,6 +33,12 @@ def build_parser():
     parser.add_argument("--max-new-tokens", type=int, default=256)
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--top-p", type=float, default=0.9)
+    parser.add_argument("--rollout-batch-size", type=int, default=1,
+                        help="Images generated from the same actor snapshot before one AdamW update")
+    parser.add_argument("--decomposition-batch-size", type=int, default=1,
+                        help="Answers per DeepSeek request, with separate requests overlapped within the rollout batch")
+    parser.add_argument("--verifier-batch-size", type=int, default=1,
+                        help="Maximum equal-length FaithScore prompts decoded in one inference call")
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--optimizer", choices=("sgd", "adamw"), default="sgd",
                         help="sgd retains the original manual update; adamw uses stateful proposals with actual-step guards")
@@ -99,6 +105,15 @@ def make_backend(args):
             finally:
                 self.model.config.use_cache = False
 
+        def generate_batch(self, records, **kwargs):
+            self.model.eval()
+            self.model.config.use_cache = True
+            self.model.config.cache_shape = (2048,)
+            try:
+                return super().generate_batch(records, **kwargs)
+            finally:
+                self.model.config.use_cache = False
+
         def token_nll(self, record, ids, **kwargs):
             # LLaVA/Vicuna dropout and our LoRA dropout are zero. Training mode
             # activates decoder checkpointing without stochastic regularization.
@@ -129,7 +144,12 @@ def make_backend(args):
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if min(args.rollout_batch_size, args.decomposition_batch_size, args.verifier_batch_size) < 1:
+        parser.error("batch sizes must be positive")
+    if args.decomposition_batch_size > args.rollout_batch_size:
+        parser.error("decomposition batch size cannot exceed the rollout batch size")
     import fcntl
     lock_path = Path(args.output_dir).resolve().parent / (Path(args.output_dir).name + ".training.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,6 +181,10 @@ def main(argv=None):
     if args.feedback_routing == "split_nll_kl":
         configuration.update(feedback_routing=args.feedback_routing,
                              retention_kl_coefficient=args.retention_kl_coefficient)
+    if args.rollout_batch_size > 1:
+        configuration.update(rollout_batch_size=args.rollout_batch_size,
+                             decomposition_batch_size=args.decomposition_batch_size,
+                             verifier_batch_size=args.verifier_batch_size)
     source_files = [Path(__file__), *[REPO / "mvpg_run/claim_feedback" / name for name in (
         "online_training.py", "faithscore_runtime.py", "faithscore_feedback.py",
         "faithscore_verifier.py", "optimization.py", "backends.py", "data.py")],
@@ -189,7 +213,7 @@ def main(argv=None):
         positive_objective=args.positive_objective, feedback_routing=args.feedback_routing,
         retention_kl_coefficient=args.retention_kl_coefficient,
         continue_from=args.continue_from, routing_window_start=args.routing_window_start,
-        routing_window_size=args.routing_window_size)
+        routing_window_size=args.routing_window_size, rollout_batch_size=args.rollout_batch_size)
     print(json.dumps(result, ensure_ascii=False), flush=True)
     return 0
 

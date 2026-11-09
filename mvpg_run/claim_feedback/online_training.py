@@ -129,11 +129,35 @@ def _save_checkpoint(backend, root, name, history_path, state, optimizer=None):
                        for p in sorted(pending.rglob("*")) if p.is_file()}
     write_json(pending / "online_state.json", sealed)
     pending.replace(target)
-    write_json(root / "latest_checkpoint.json", {"path": name,
+    pointer = {"path": name,
         "state_sha256": _sha(target / "online_state.json"),
-        "updated": state["counts"]["updated"], "attempted": state["counts"]["attempted"]})
-    print(f"Saved checkpoint: {target} ({state['counts']['updated']} updates)", flush=True)
+        "updated": state["counts"]["updated"], "attempted": state["counts"]["attempted"]}
+    if "optimizer_steps" in state["counts"]:
+        pointer["optimizer_steps"] = state["counts"]["optimizer_steps"]
+    write_json(root / "latest_checkpoint.json", pointer)
+    print(f"Saved checkpoint: {target} ({pointer.get('optimizer_steps', pointer['updated'])} updates)", flush=True)
     return target
+
+
+def _batch_history_steps(rows, batch_size, image_count):
+    """Validate that every optimizer step corresponds to one complete journaled batch."""
+    steps, cursor = 0, 0
+    while cursor < len(rows):
+        size = rows[cursor].get("rollout_batch_size")
+        if (type(size) is not int or not 1 <= size <= batch_size or cursor + size > len(rows)
+                or cursor % image_count + size > image_count):
+            raise ValueError("Invalid or incomplete rollout batch in sealed history")
+        batch = rows[cursor:cursor + size]
+        advanced = any(not row["skipped"] for row in batch)
+        steps += advanced
+        for index, row in enumerate(batch):
+            if (row.get("rollout_batch_first_attempt") != cursor + 1
+                    or row.get("rollout_batch_size") != size or row.get("optimizer_step") != steps
+                    or row.get("actor_update") != steps - advanced
+                    or row.get("optimizer_step_advanced") is not (advanced and index == size - 1)):
+                raise ValueError("Rollout batch optimizer history changed")
+        cursor += size
+    return steps
 
 
 def _load_checkpoint(path, *, plan_hash, signature, records, seed, optimizer_settings=None):
@@ -158,7 +182,11 @@ def _load_checkpoint(path, *, plan_hash, signature, records, seed, optimizer_set
     history = (path / "history.jsonl").read_bytes()
     rows = [json.loads(line) for line in history.splitlines()]
     counts = state.get("counts", {})
-    if set(counts) != {"attempted", "updated", "skipped"} or any(
+    batch_size = signature.get("rollout_batch_size", 1)
+    count_keys = {"attempted", "updated", "skipped"}
+    if batch_size > 1:
+        count_keys.add("optimizer_steps")
+    if set(counts) != count_keys or any(
             type(v) is not int or v < 0 for v in counts.values()):
         raise ValueError("Invalid online checkpoint counters")
     if counts["attempted"] != len(rows) or counts["attempted"] != counts["updated"] + counts["skipped"]:
@@ -181,6 +209,8 @@ def _load_checkpoint(path, *, plan_hash, signature, records, seed, optimizer_set
         reasons[row["reason"]] += 1
     if updates != counts["updated"] or dict(reasons) != state.get("reasons", {}):
         raise ValueError("Online checkpoint reason/update totals changed")
+    if batch_size > 1 and _batch_history_steps(rows, batch_size, len(records)) != counts["optimizer_steps"]:
+        raise ValueError("Online checkpoint optimizer-step count differs from sealed batches")
     if signature.get("feedback_routing") == "split_nll_kl" and state.get("routing_counts") != _routing_counts(rows):
         raise ValueError("Routed checkpoint counters differ from the sealed history")
     optimizer_state = (torch.load(path / "optimizer_state.pt", map_location="cpu", weights_only=True)
@@ -257,8 +287,9 @@ def _initial_checkpoint(path):
     checkpoint = Path(path).expanduser().resolve()
     state_path = checkpoint / "online_state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
+    zero_counts = {"attempted": 0, "updated": 0, "skipped": 0}
     if (state.get("schema") not in (PROTOCOL, OPTIMIZER_PROTOCOL)
-            or state.get("counts") != {"attempted": 0, "updated": 0, "skipped": 0}):
+            or state.get("counts") not in (zero_counts, dict(zero_counts, optimizer_steps=0))):
         raise ValueError("Initial checkpoint must be a sealed zero-update online snapshot")
     files = state.get("files", {})
     if not isinstance(files, dict) or not {"history.jsonl", "rng_state.pt"} <= files.keys():
@@ -348,7 +379,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                  weight_decay=0.0, init_checkpoint=None, budget_unit="updates",
                  checkpoint_every_attempts=None, positive_objective="nll",
                  feedback_routing="legacy", retention_kl_coefficient=0.1,
-                 continue_from=None, routing_window_start=None, routing_window_size=100):
+                 continue_from=None, routing_window_start=None, routing_window_size=100,
+                 rollout_batch_size=1):
     """Generate fresh text with the current actor before every attempted update.
 
     ``feedback_fn`` must return the same sampled text/IDs with source-anchored
@@ -372,6 +404,10 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     Its coefficient scales both the KL objective and the actual parameter-delta
     cap. Both branches share optimizer moments; routing counters distinguish
     correction updates from retention updates and are sealed with the journal.
+
+    With a larger rollout batch, generate with one actor snapshot, route and
+    modulate each response independently, then apply one shared AdamW step.
+    Image-level counts track participation; optimizer steps are counted separately.
     """
     import torch
     if continue_from and resume not in (None, "auto"):
@@ -380,6 +416,15 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         raise ValueError("routing_window_start must be a nonnegative attempt number")
     if type(routing_window_size) is not int or routing_window_size < 1:
         raise ValueError("routing_window_size must be a positive integer")
+    if type(rollout_batch_size) is not int or rollout_batch_size < 1:
+        raise ValueError("rollout_batch_size must be a positive integer")
+    batched = rollout_batch_size > 1
+    if batched:
+        if feedback_routing != "split_nll_kl" or budget_unit != "attempts" or optimizer_name != "adamw":
+            raise ValueError("Batched rollouts require routed feedback, an attempt budget and AdamW")
+        if not callable(getattr(backend, "generate_batch", None)) or not callable(getattr(feedback_fn, "feedback_batch", None)):
+            raise ValueError("Batched rollouts require backend.generate_batch and feedback_fn.feedback_batch")
+        from .optimization import commit_response_batch, response_direction
     if feedback_routing not in ("legacy", "split_nll_kl"):
         raise ValueError("feedback_routing must be legacy or split_nll_kl")
     routed = feedback_routing == "split_nll_kl"
@@ -413,6 +458,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             type(checkpoint_every_attempts) is not int or checkpoint_every_attempts < 1):
         raise ValueError("checkpoint_every_attempts must be a positive integer or None")
     optimizer_settings = _optimizer_settings(optimizer_name, lr, optimizer_betas, optimizer_eps, weight_decay)
+    if batched:
+        optimizer_settings["update_policy"] = "samplewise_modulation_mean_adamw_batch_actual_delta_cap"
     protocol = OPTIMIZER_PROTOCOL if optimizer_settings is not None else PROTOCOL
     initial = _initial_checkpoint(init_checkpoint) if init_checkpoint else None
     records = [validate_record(r) for r in records]
@@ -436,6 +483,12 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         recoverable_decomposition_failure="committed_skip_without_labels")
     if checkpoint_every_attempts is not None:
         settings["checkpoint_every_attempts"] = checkpoint_every_attempts
+    if batched:
+        settings.update(rollout_batch_size=rollout_batch_size, checkpoint_every_optimizer_steps=checkpoint_every,
+                        batch_update="mean_of_valid_samplewise_modulated_directions_then_one_adamw",
+                        batch_audit="samplewise_dots_with_shared_actual_update",
+                        batch_cap_policy="full_cap_for_correction_or_mixed_scaled_cap_for_retention_only",
+                        updated_image_count="responses_contributing_to_successful_batch_steps")
     if positive_objective == "reference_kl":
         settings.update(positive_objective=positive_objective,
                         positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
@@ -446,7 +499,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             retention_reference_kl=dict(REFERENCE_KL_SETTINGS),
             retention_kl_coefficient=float(retention_kl_coefficient),
             retention_max_update_norm=max_update_norm * retention_kl_coefficient,
-            retention_coefficient_policy="multiply_KL_and_scale_actual_delta_cap",
+            retention_coefficient_policy=("multiply_KL_and_scale_retention_only_batch_delta_cap"
+                if batched else "multiply_KL_and_scale_actual_delta_cap"),
             optimizer_state=("shared_original_optimizer_moments" if optimizer_settings is not None
                              else "manual_sgd_no_moments"),
             gate="nonempty_all_supported_positive_weight_no_rejected_or_unresolved_claims",
@@ -462,6 +516,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                          positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
     if routed:
         signature.update(feedback_routing=feedback_routing, answer_routing=routing_settings)
+    if batched:
+        signature["rollout_batch_size"] = rollout_batch_size
     plan = {"schema": protocol, "records_sha256": _digest(records),
             "image_count": len(records), "settings": settings, "signature": signature,
             "feedback": getattr(feedback_fn, "protocol", None), "config": config or {}}
@@ -526,6 +582,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         write_json(plan_path, plan)
 
     counts, reasons = Counter(attempted=0, updated=0, skipped=0), Counter()
+    if batched:
+        counts["optimizer_steps"] = 0
     history = b""
     resumed, rng_state, checkpoint, optimizer_state = None, None, None, None
     if continuation_loaded is not None:
@@ -559,7 +617,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                     eps=optimizer_settings["eps"], weight_decay=optimizer_settings["weight_decay"])
                  if optimizer_settings is not None else None)
     if optimizer_state is not None:
-        _check_optimizer_state(optimizer_state, optimizer_settings, parameters, counts["updated"])
+        _check_optimizer_state(optimizer_state, optimizer_settings, parameters,
+                               counts["optimizer_steps"] if batched else counts["updated"])
         optimizer.load_state_dict(optimizer_state)
     session = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
     for name in ("steps.jsonl", "metrics.jsonl", "train.log", "manifest.json", "training_metrics_summary.json"):
@@ -592,6 +651,10 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         feedback_status_counts=dict(feedback_status_counts))
     if checkpoint_every_attempts is not None:
         manifest["checkpoint_every_attempts"] = checkpoint_every_attempts
+    if batched:
+        manifest.update(rollout_batch_size=rollout_batch_size,
+                        checkpoint_step_unit="successful_optimizer_steps",
+                        optimizer_state="sealed AdamW moments; samplewise modulation and shared capped actual update")
     if positive_objective == "reference_kl":
         manifest.update(positive_objective=positive_objective,
                         positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
@@ -674,13 +737,21 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             pos = coefficient * pos if pos is not None else None
         if routed:
             row["effective_max_update_norm"] = cap
+        if batched:
+            proposal = response_direction(backend.model, pos, neg, mode="modulated", alpha=alpha, beta=beta)
+            row.update(proposal.stats)
+            return proposal
         options = {"optimizer": optimizer} if optimizer is not None else {}
         row.update(response_step(backend.model, pos, neg, mode="modulated",
             lr=lr, alpha=alpha, beta=beta, max_update_norm=cap, **options))
         if positive_objective == "reference_kl":
             row["positive_reference_kl"] = row["positive_loss"]
         del pos, neg
+        audit_update(row, feedback, ids, units, branch)
+
+    def audit_update(row, feedback, ids, units, branch):
         if audit_loss_change and not row["skipped"]:
+            coefficient = retention_kl_coefficient if branch == "retention" else 1.0
             with (torch.enable_grad() if optimizer is not None else torch.no_grad()):
                 p_after, n_after, _ = objectives(feedback, ids, units, branch)
             positive_after = float(p_after.detach()) if p_after is not None else None
@@ -692,6 +763,24 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                 row["audit_forward_mode"] = "grad_enabled_before_and_after"
             del p_after, n_after
 
+    def commit_batch(ready):
+        caps = [row["effective_max_update_norm"] for row, _, _, _, proposal in ready
+                if proposal.direction is not None]
+        if not caps:
+            return False
+        cap = max(caps)
+        result = commit_response_batch(backend.model, [entry[-1] for entry in ready],
+            optimizer=optimizer, lr=lr, max_update_norm=cap)
+        for index, (row, feedback, ids, units, proposal) in enumerate(ready):
+            if proposal.direction is None:
+                continue
+            row.update(skipped=result["skipped"], reason=result["reason"],
+                       actual_update_norm=result["actual_update_norm"], effective_max_update_norm=cap)
+            if not result["skipped"]:
+                row.update(result["sample_audits"][index])
+                audit_update(row, feedback, ids, units, row["update_branch"])
+        return not result["skipped"]
+
     cached_epoch, order = None, None
     try:
         with steps_path.open("a", encoding="utf-8", newline="\n") as log:
@@ -700,133 +789,176 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                 epoch, offset = divmod(counts["attempted"], len(records))
                 if epoch != cached_epoch:
                     order, cached_epoch = image_order(len(records), seed, epoch), epoch
-                index = order[offset]
-                source = records[index]
-                attempt = counts["attempted"] + 1
-                path = artifacts / f"attempt-{attempt:08d}.json"
-                status("generation", attempt=attempt, epoch=epoch, record_index=index,
-                       record_id=source["id"], actor_update=counts["updated"])
+                first = counts["attempted"] + 1
+                size = min(rollout_batch_size, len(records) - offset, max_attempts - counts["attempted"])
+                if checkpoint_every_attempts is not None:
+                    size = min(size, checkpoint_every_attempts - counts["attempted"] % checkpoint_every_attempts)
+                indices = order[offset:offset + size]
+                sources = [records[index] for index in indices]
+                paths = [artifacts / f"attempt-{attempt:08d}.json" for attempt in range(first, first + size)]
+                actor_step = counts["optimizer_steps"] if batched else counts["updated"]
+                status("generation", attempt=first, epoch=epoch, record_index=indices[0],
+                       record_id=sources[0]["id"], actor_update=actor_step)
                 started = time.perf_counter()
                 for device in cuda_devices:
                     torch.cuda.reset_peak_memory_stats(device)
-                generated = backend.generate(source, image_root=image_root,
-                    max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p)
-                generated = validate_record(generated)
-                if any(generated[k] != source[k] for k in ("id", "image", "question")):
-                    raise ValueError("Actor generation rewrote the image/prompt identity")
-                write_json(path, {"attempt": attempt, "actor_update": counts["updated"],
-                                 "generated": generated, "stage": "generated"})
-                generation_seconds = time.perf_counter() - started
+                generation_options = dict(image_root=image_root, max_new_tokens=max_new_tokens,
+                                          temperature=temperature, top_p=top_p)
+                if batched:
+                    generated_batch = backend.generate_batch(sources, **generation_options)
+                else:
+                    generated_batch = [backend.generate(sources[0], **generation_options)]
+                if len(generated_batch) != size:
+                    raise ValueError("Actor returned a different number of rollouts")
+                generated_batch = [validate_record(row) for row in generated_batch]
+                for j, (generated, source, path) in enumerate(zip(generated_batch, sources, paths)):
+                    if any(generated[k] != source[k] for k in ("id", "image", "question")):
+                        raise ValueError("Actor generation rewrote the image/prompt identity")
+                    write_json(path, {"attempt": first + j, "actor_update": actor_step,
+                                      "generated": generated, "stage": "generated"})
+                generation_seconds = (time.perf_counter() - started) / size
                 status("faithscore_feedback")
                 feedback_started = time.perf_counter()
-                feedback_error = None
-                try:
-                    feedback = validate_record(feedback_fn(generated))
-                except RuntimeError as exc:
-                    # A response was already generated. Exhausted text-parser
-                    # retries must not make an attempt-budget run loop forever
-                    # over the same image. Authentication/configuration errors
-                    # and verifier/infrastructure failures remain fatal.
-                    if budget_unit != "attempts" or str(exc) != "atomic decomposition failed after bounded retries":
-                        raise
-                    feedback = None
-                    feedback_error = {"type": type(exc).__name__, "message": str(exc)}
-                if feedback is not None and any(feedback[k] != generated[k] for k in ("id", "image", "question", "response", "response_ids")):
-                    raise ValueError("Feedback changed the sampled response or token IDs")
-                feedback_seconds = time.perf_counter() - feedback_started
-                if feedback is None:
-                    write_json(path, {"attempt": attempt, "actor_update": counts["updated"],
-                                     "generated": generated, "stage": "feedback_failed", "error": feedback_error})
-                else:
-                    write_json(path, {"attempt": attempt, "actor_update": counts["updated"],
-                                     "feedback": feedback, "stage": "verified"})
-                status("token_alignment_and_update")
-                labels = Counter(c["label"] for c in feedback["claims"]) if feedback is not None else Counter()
-                row = {"attempt": attempt, "epoch": epoch, "record_index": index,
-                    "record_id": source["id"], "actor_update": counts["updated"], "lr": lr,
-                    "positive_claims": labels["+"], "negative_claims": labels["-"],
-                    "uncertain_claims": labels["?"], "generation_seconds": generation_seconds,
-                    "feedback_seconds": feedback_seconds,
-                    "response_words": len(generated["response"].split()),
-                    "response_characters": len(generated["response"]),
-                    "rejected_candidate_count": (len(feedback.get("metadata", {}).get("decomposition", {}).get("rejected") or [])
-                                                  if feedback is not None else None),
-                    "artifact": str(path.relative_to(root))}
-                if positive_objective == "reference_kl":
-                    row["positive_objective"] = positive_objective
-                update_branch, route_reason = None, None
-                if routed:
-                    update_branch, route_reason = (_answer_route(feedback) if feedback is not None
-                                                  else ("skip", "feedback_failed"))
-                    row.update(feedback_routing=feedback_routing, update_branch=update_branch,
-                               positive_objective="reference_kl" if update_branch == "retention" else "nll")
-                if budget_unit == "attempts":
-                    feedback_status = ("feedback_failed" if feedback_error is not None else
-                        "no_verifiable_claims" if not feedback["claims"] else
-                        "has_negative_claims" if labels["-"] else
-                        "all_claims_supported" if labels["+"] == len(feedback["claims"]) else
-                        "unresolved_without_negative")
-                    row["feedback_status"] = feedback_status
-                    feedback_status_counts[feedback_status] += 1
-                if feedback_error is not None:
-                    row.update(skipped=True, reason="feedback_failed", feedback_error=feedback_error)
-                elif routed and update_branch == "skip":
-                    row.update(skipped=True, reason=route_reason)
-                elif not routed and not labels["-"]:
-                    row.update(skipped=True, reason="no_negative_claims")
+                if batched:
+                    feedback_batch = feedback_fn.feedback_batch(generated_batch)
                 else:
                     try:
-                        ids, offsets = response_tokens(backend.tokenizer, feedback)
-                    except ValueError as exc:
-                        row.update(skipped=True, reason="unalignable_response", detail=str(exc))
+                        feedback_batch = [feedback_fn(generated_batch[0])]
+                    except RuntimeError as exc:
+                        # Exhausted parser retries consume one attempt. Other
+                        # API/verification failures remain fatal.
+                        if budget_unit != "attempts" or str(exc) != "atomic decomposition failed after bounded retries":
+                            raise
+                        feedback_batch = [None]
+                if len(feedback_batch) != size:
+                    raise ValueError("Feedback returned a different number of rollouts")
+                feedback_batch = [validate_record(row) if row is not None else None for row in feedback_batch]
+                for generated, feedback in zip(generated_batch, feedback_batch):
+                    if feedback is not None and any(feedback[k] != generated[k]
+                            for k in ("id", "image", "question", "response", "response_ids")):
+                        raise ValueError("Feedback changed the sampled response or token IDs")
+                feedback_seconds = (time.perf_counter() - feedback_started) / size
+                ready, rows = [], []
+                for j, (index, source, path, generated, feedback) in enumerate(
+                        zip(indices, sources, paths, generated_batch, feedback_batch)):
+                    attempt = first + j
+                    feedback_error = None
+                    if feedback is None:
+                        feedback_error = {"type": "RuntimeError", "message": "atomic decomposition failed after bounded retries"}
+                        write_json(path, {"attempt": attempt, "actor_update": actor_step,
+                                          "generated": generated, "stage": "feedback_failed", "error": feedback_error})
                     else:
-                        units, alignment = align_claims(feedback, offsets, allow_whole_claim_negative=True)
-                        row.update(units=units, alignment=alignment)
-                        if update_branch == "retention" and any(alignment[key] for key in (
-                                "n_boundary_crossing_claims", "n_truncated_claims", "n_unresolved_claims")):
-                            row.update(skipped=True, reason="unresolved_retention_alignment")
-                        elif update_branch == "retention" and not any(
-                                u["label"] == "+" and u["weight"] > 0 and u["token_indices"] for u in units):
-                            row.update(skipped=True, reason="no_aligned_positive_tokens")
-                        elif update_branch != "retention" and not any(u["label"] == "-" and u["weight"] > 0 and u["token_indices"] for u in units):
-                            row.update(skipped=True, reason="no_aligned_negative_tokens")
+                        write_json(path, {"attempt": attempt, "actor_update": actor_step,
+                                          "feedback": feedback, "stage": "verified"})
+                    if not batched or j == 0:
+                        status("token_alignment_and_update")
+                    labels = Counter(c["label"] for c in feedback["claims"]) if feedback is not None else Counter()
+                    row = {"attempt": attempt, "epoch": epoch, "record_index": index,
+                        "record_id": source["id"], "actor_update": actor_step, "lr": lr,
+                        "positive_claims": labels["+"], "negative_claims": labels["-"],
+                        "uncertain_claims": labels["?"], "generation_seconds": generation_seconds,
+                        "feedback_seconds": feedback_seconds,
+                        "response_words": len(generated["response"].split()),
+                        "response_characters": len(generated["response"]),
+                        "rejected_candidate_count": (len(feedback.get("metadata", {}).get("decomposition", {}).get("rejected") or [])
+                                                      if feedback is not None else None),
+                        "artifact": str(path.relative_to(root))}
+                    if positive_objective == "reference_kl":
+                        row["positive_objective"] = positive_objective
+                    update_branch, route_reason = None, None
+                    if routed:
+                        update_branch, route_reason = (_answer_route(feedback) if feedback is not None
+                                                      else ("skip", "feedback_failed"))
+                        row.update(feedback_routing=feedback_routing, update_branch=update_branch,
+                                   positive_objective="reference_kl" if update_branch == "retention" else "nll")
+                    if budget_unit == "attempts":
+                        feedback_status = ("feedback_failed" if feedback_error is not None else
+                            "no_verifiable_claims" if not feedback["claims"] else
+                            "has_negative_claims" if labels["-"] else
+                            "all_claims_supported" if labels["+"] == len(feedback["claims"]) else
+                            "unresolved_without_negative")
+                        row["feedback_status"] = feedback_status
+                        feedback_status_counts[feedback_status] += 1
+                    if feedback_error is not None:
+                        row.update(skipped=True, reason="feedback_failed", feedback_error=feedback_error)
+                    elif routed and update_branch == "skip":
+                        row.update(skipped=True, reason=route_reason)
+                    elif not routed and not labels["-"]:
+                        row.update(skipped=True, reason="no_negative_claims")
+                    else:
+                        try:
+                            ids, offsets = response_tokens(backend.tokenizer, feedback)
+                        except ValueError as exc:
+                            row.update(skipped=True, reason="unalignable_response", detail=str(exc))
                         else:
-                            apply_update(row, feedback, ids, units, update_branch)
-                counts["attempted"] += 1
-                counts["skipped" if row["skipped"] else "updated"] += 1
-                reasons[row["reason"]] += 1
-                row["global_step"] = counts["updated"]
-                if routed:
-                    _record_routing(routing_counts, row)
-                row["elapsed_seconds"] = time.perf_counter() - started
-                if cuda_devices:
-                    row["gpu_peak_allocated_bytes"] = sum(torch.cuda.max_memory_allocated(d) for d in cuda_devices)
-                _append(log, row)
-                if routing_windows is not None:
-                    routing_windows.record(row)
-                metrics.record(row, record_index=index)
+                            units, alignment = align_claims(feedback, offsets, allow_whole_claim_negative=True)
+                            row.update(units=units, alignment=alignment)
+                            if update_branch == "retention" and any(alignment[key] for key in (
+                                    "n_boundary_crossing_claims", "n_truncated_claims", "n_unresolved_claims")):
+                                row.update(skipped=True, reason="unresolved_retention_alignment")
+                            elif update_branch == "retention" and not any(
+                                    u["label"] == "+" and u["weight"] > 0 and u["token_indices"] for u in units):
+                                row.update(skipped=True, reason="no_aligned_positive_tokens")
+                            elif update_branch != "retention" and not any(u["label"] == "-" and u["weight"] > 0 and u["token_indices"] for u in units):
+                                row.update(skipped=True, reason="no_aligned_negative_tokens")
+                            else:
+                                proposal = apply_update(row, feedback, ids, units, update_branch)
+                                if batched:
+                                    ready.append((row, feedback, ids, units, proposal))
+                    rows.append(row)
+                if batched:
+                    step_advanced = commit_batch(ready)
+                    counts["optimizer_steps"] += step_advanced
+                else:
+                    step_advanced = not rows[0]["skipped"]
+                elapsed = (time.perf_counter() - started) / size
+                for j, row in enumerate(rows):
+                    counts["attempted"] += 1
+                    counts["skipped" if row["skipped"] else "updated"] += 1
+                    reasons[row["reason"]] += 1
+                    row["global_step"] = counts["updated"]
+                    if batched:
+                        row.update(rollout_batch_first_attempt=first, rollout_batch_size=size,
+                                   optimizer_step=counts["optimizer_steps"],
+                                   optimizer_step_advanced=step_advanced and j == size - 1)
+                    if routed:
+                        _record_routing(routing_counts, row)
+                    row["elapsed_seconds"] = elapsed
+                    if cuda_devices:
+                        row["gpu_peak_allocated_bytes"] = sum(torch.cuda.max_memory_allocated(d) for d in cuda_devices)
+                    _append(log, row)
+                    if routing_windows is not None:
+                        routing_windows.record(row)
+                    metrics.record(row, record_index=row["record_index"])
+                    if counts["attempted"] % log_every == 0:
+                        from .training_diagnostics import named_training_scalars
+                        progress = {"attempt": row["attempt"], "updated": counts["updated"],
+                            "skipped": counts["skipped"], "reason": row["reason"],
+                            "update_branch": row.get("update_branch"),
+                            "losses": named_training_scalars(row),
+                            "negative_claims": row["negative_claims"], "elapsed_seconds": elapsed}
+                        if batched:
+                            progress.update(optimizer_step=counts["optimizer_steps"],
+                                            optimizer_step_advanced=row["optimizer_step_advanced"])
+                        print(json.dumps(progress), flush=True)
                 write_json(root / "training_metrics_summary.json", metrics.summary())
-                status("attempt_committed")
-                update_checkpoint_due = not row["skipped"] and counts["updated"] % checkpoint_every == 0
+                status("batch_committed" if batched else "attempt_committed", attempt=counts["attempted"],
+                       record_index=indices[-1], record_id=sources[-1]["id"])
+                step = counts["optimizer_steps"] if batched else counts["updated"]
+                update_checkpoint_due = step_advanced and step % checkpoint_every == 0
                 attempt_checkpoint_due = (checkpoint_every_attempts is not None
                                           and counts["attempted"] % checkpoint_every_attempts == 0)
                 if update_checkpoint_due or attempt_checkpoint_due:
                     status("checkpoint")
                     suffix = "" if update_checkpoint_due else f"-attempt-{counts['attempted']:08d}"
-                    checkpoint = _save_checkpoint(backend, root,
-                        f"checkpoint-{counts['updated']:06d}{suffix}", steps_path, state(), optimizer)
-                if counts["attempted"] % log_every == 0:
-                    from .training_diagnostics import named_training_scalars
-                    print(json.dumps({"attempt": attempt, "updated": counts["updated"],
-                        "skipped": counts["skipped"], "reason": row["reason"],
-                        "update_branch": row.get("update_branch"),
-                        "losses": named_training_scalars(row),
-                        "negative_claims": labels["-"], "elapsed_seconds": row["elapsed_seconds"]}), flush=True)
+                    checkpoint = _save_checkpoint(backend, root, f"checkpoint-{step:06d}{suffix}",
+                        steps_path, state(), optimizer)
         # Seal even when the finite attempt budget ends short of the target.
         latest = json.loads((checkpoint / "online_state.json").read_text(encoding="utf-8"))
         if latest["counts"] != dict(counts):
+            step = counts["optimizer_steps"] if batched else counts["updated"]
             checkpoint = _save_checkpoint(backend, root,
-                f"checkpoint-{counts['updated']:06d}-attempt-{counts['attempted']:08d}", steps_path, state(), optimizer)
+                f"checkpoint-{step:06d}-attempt-{counts['attempted']:08d}", steps_path, state(), optimizer)
         complete = (counts["attempted"] >= max_attempts if budget_unit == "attempts"
                     else counts["updated"] >= max_updates)
         manifest.update(status="completed" if complete else "target_not_reached", stage="finished",

@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import math
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from numbers import Integral, Real
 from typing import Any
 
@@ -205,7 +206,7 @@ def _finite_optimizer_state(value):
 
 def _adamw_candidate(params, optimizer, direction, g_pos, g_neg, stats, *, lr,
                      max_update_norm, protected_mode, use_positive, use_negative,
-                     protection_tolerance, correction_tolerance):
+                     protection_tolerance, correction_tolerance, audit_displacement=None):
     """Commit a bounded projected-AdamW proposal, or restore its entire state.
 
     AdamW's moments consume the already modulated gradient. Its actual proposal
@@ -343,6 +344,8 @@ def _adamw_candidate(params, optimizer, direction, g_pos, g_neg, stats, *, lr,
             stats["actual_correction_above_tolerance"] = neg_dot > correction_tolerance
         if use_positive:
             stats["positive_guard_satisfied"] = pos_dot <= 0.0
+        if audit_displacement is not None:
+            stats["sample_audits"] = audit_displacement(actual)
         with torch.no_grad():
             for p, value in zip(params, values):
                 p.copy_(value)
@@ -357,37 +360,29 @@ def _adamw_candidate(params, optimizer, direction, g_pos, g_neg, stats, *, lr,
             p.grad = grad
 
 
-def response_step(model_or_parameters, positive_loss, negative_loss, *,
-                  mode="modulated", lr, alpha=1.0, beta=1.0,
-                  max_update_norm=1.0, protection_tolerance=1e-12,
-                  correction_tolerance=0.0, beta_backoff=0.5, max_backoffs=20,
-                  optimizer=None):
-    """Apply one bounded response update, with manual SGD by default.
+@dataclass
+class _ResponseDirection:
+    parameters: list[torch.Tensor]
+    direction: list[torch.Tensor] | None
+    positive_gradient: list[torch.Tensor] | None
+    negative_gradient: list[torch.Tensor] | None
+    stats: dict[str, Any]
 
-    ``model_or_parameters`` is an nn.Module or an iterable of leaf parameters.
-    ``fixed`` is the unmodified weighted-sum control: no projection, coefficient
-    backoff, or preservation guard. ``positive`` and ``negative`` only use their
-    named objective. ``project_only`` sets the active positive coefficient to 0;
-    it still uses a positive gradient as a constraint when available.
 
-    Protected modes check correction on the pre-clipping direction and audit
-    its sign and positive-loss first-order change on the representable delta.
-    All candidate values are validated before any parameter is mutated. Numerical
-    guards may skip otherwise useful steps; they do not establish a finite-step
-    loss or capability guarantee.
+def response_direction(model_or_parameters, positive_loss, negative_loss, *,
+                       mode="modulated", alpha=1.0, beta=1.0,
+                       protection_tolerance=1e-12, correction_tolerance=0.0,
+                       beta_backoff=0.5, max_backoffs=20):
+    """Compute a response-local direction and release the loss graph.
 
-    Passing an AdamW instance uses a genuine optimizer proposal followed by
-    actual-delta protection/correction constraints and the same global norm
-    budget. Accepted AdamW moments track the modulated input gradient; rejected
-    proposals restore both parameter and optimizer state. In this path
-    ``norm_scale`` reports final-delta norm / raw AdamW-proposal norm.
+    A missing direction means the response failed a pre-update guard. The
+    returned gradients are detached and ordered like the trainable parameters.
+    This function does not advance the optimizer or write any parameter value.
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
-    lr = _number("lr", lr, strict=True)
     alpha = _number("alpha", alpha)
     beta = _number("beta", beta)
-    max_update_norm = _number("max_update_norm", max_update_norm, strict=True)
     protection_tolerance = _number("protection_tolerance", protection_tolerance)
     correction_tolerance = _number("correction_tolerance", correction_tolerance)
     beta_backoff = _number("beta_backoff", beta_backoff, strict=True)
@@ -420,7 +415,7 @@ def response_step(model_or_parameters, positive_loss, negative_loss, *,
 
     def skip(reason):
         stats["reason"] = reason
-        return stats
+        return _ResponseDirection(params, None, None, None, stats)
 
     params = _parameters(model_or_parameters)
     if not params:
@@ -492,6 +487,52 @@ def response_step(model_or_parameters, positive_loss, negative_loss, *,
         stats["positive_guard_satisfied"] = False
         return skip("positive_direction_guard")
 
+    return _ResponseDirection(params, direction, g_pos if use_positive else None,
+                              g_neg if use_negative else None, stats)
+
+
+def response_step(model_or_parameters, positive_loss, negative_loss, *,
+                  mode="modulated", lr, alpha=1.0, beta=1.0,
+                  max_update_norm=1.0, protection_tolerance=1e-12,
+                  correction_tolerance=0.0, beta_backoff=0.5, max_backoffs=20,
+                  optimizer=None):
+    """Apply one bounded response update, with manual SGD by default.
+
+    ``model_or_parameters`` is an nn.Module or an iterable of leaf parameters.
+    ``fixed`` is the unmodified weighted-sum control: no projection, coefficient
+    backoff, or preservation guard. ``positive`` and ``negative`` only use their
+    named objective. ``project_only`` sets the active positive coefficient to 0;
+    it still uses a positive gradient as a constraint when available.
+
+    Protected modes check correction on the pre-clipping direction and audit
+    its sign and positive-loss first-order change on the representable delta.
+    All candidate values are validated before any parameter is mutated. Numerical
+    guards may skip otherwise useful steps; they do not establish a finite-step
+    loss or capability guarantee.
+
+    Passing an AdamW instance uses a genuine optimizer proposal followed by
+    actual-delta protection/correction constraints and the same global norm
+    budget. Accepted AdamW moments track the modulated input gradient; rejected
+    proposals restore both parameter and optimizer state. In this path
+    ``norm_scale`` reports final-delta norm / raw AdamW-proposal norm.
+    """
+    lr = _number("lr", lr, strict=True)
+    max_update_norm = _number("max_update_norm", max_update_norm, strict=True)
+    proposal = response_direction(model_or_parameters, positive_loss, negative_loss,
+        mode=mode, alpha=alpha, beta=beta, protection_tolerance=protection_tolerance,
+        correction_tolerance=correction_tolerance, beta_backoff=beta_backoff,
+        max_backoffs=max_backoffs)
+    stats, direction = proposal.stats, proposal.direction
+    if direction is None:
+        return stats
+    params, g_pos, g_neg = proposal.parameters, proposal.positive_gradient, proposal.negative_gradient
+    use_positive, use_negative = g_pos is not None, g_neg is not None
+    protected_mode = mode in ("modulated", "project_only")
+
+    def skip(reason):
+        stats["reason"] = reason
+        return stats
+
     if optimizer is not None:
         return _adamw_candidate(params, optimizer, direction, g_pos, g_neg, stats,
             lr=lr, max_update_norm=max_update_norm, protected_mode=protected_mode,
@@ -499,7 +540,7 @@ def response_step(model_or_parameters, positive_loss, negative_loss, *,
             protection_tolerance=protection_tolerance,
             correction_tolerance=correction_tolerance)
 
-    scale = min(lr, max_update_norm / direction_norm)
+    scale = min(lr, max_update_norm / stats["direction_norm"])
     values = []
     deltas = []
     # Quantization can overshoot an ideal norm cap. Reduce the common positive
@@ -542,3 +583,55 @@ def response_step(model_or_parameters, positive_loss, negative_loss, *,
     stats["reason"] = "updated"
     stats["actual_update_norm"] = actual_norm
     return stats
+
+
+def commit_response_batch(model_or_parameters, proposals, *, optimizer, lr, max_update_norm):
+    """Mean valid response-local directions and commit one bounded AdamW step.
+
+    All proposals must be evaluated at the same current parameters. The shared
+    displacement is audited against each response separately, without imposing
+    cross-response projection constraints or requiring its signs to agree.
+    """
+    lr = _number("lr", lr, strict=True)
+    max_update_norm = _number("max_update_norm", max_update_norm, strict=True)
+    params = _parameters(model_or_parameters)
+    proposals = list(proposals)
+    if any(len(item.parameters) != len(params) or
+           any(source is not current for source, current in zip(item.parameters, params))
+           for item in proposals):
+        raise ValueError("Batch directions must use the same trainable parameters in order")
+    valid = [item for item in proposals if item.direction is not None]
+    stats = {"mode": "modulated_batch", "skipped": True, "reason": "no_selected_objective",
+             "actual_update_norm": 0.0, "direction_norm": 0.0, "rounding_backoffs": 0,
+             "optimizer_state_advanced": False, "sample_audits": [{} for _ in proposals],
+             "direction_count": len(valid), "norm_scale": None}
+    if not valid:
+        return stats
+
+    direction = [torch.zeros_like(value) for value in valid[0].direction]
+    for item in valid:
+        for total, value in zip(direction, item.direction):
+            total.add_(value, alpha=1.0 / len(valid))
+    stats["direction_norm"] = _norm(direction)
+    if stats["direction_norm"] == 0.0:
+        stats["reason"] = "zero_direction"
+        return stats
+
+    def audit_displacement(delta):
+        audits = []
+        for item in proposals:
+            audit = {}
+            if item.direction is not None:
+                if item.positive_gradient is not None:
+                    dot = _dot(item.positive_gradient, delta)
+                    audit.update(actual_positive_dot=dot, positive_guard_satisfied=dot <= 0.0)
+                if item.negative_gradient is not None:
+                    dot = _dot(item.negative_gradient, delta)
+                    audit.update(actual_correction_dot=dot, actual_correction_sign_ok=dot > 0.0)
+            audits.append(audit)
+        return audits
+
+    return _adamw_candidate(params, optimizer, direction, None, None, stats, lr=lr,
+        max_update_norm=max_update_norm, protected_mode=False, use_positive=False,
+        use_negative=False, protection_tolerance=0.0, correction_tolerance=0.0,
+        audit_displacement=audit_displacement)

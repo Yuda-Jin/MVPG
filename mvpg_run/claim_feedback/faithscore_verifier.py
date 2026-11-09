@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import re
 
+from .backends import generated_response_ids
+from mvpg_run.eval_batch import BoundedImageCache, ordered_batch_map
+
 
 STATEMENT_TEMPLATE = "Statement: {claim} Is this statement is right according to the image? Please answer yes or no."
 PROTOCOL = {
@@ -64,28 +67,50 @@ class FaithScoreVerifier:
         return tokenizer_image_token(conversation.get_prompt(), self.tokenizer, return_tensors="pt")
 
     def __call__(self, path, question, response):
+        return self.verify_batch([(path, question, response)], batch_size=1)[0]
+
+    def _preprocess(self, path):
         from PIL import Image
-        if not isinstance(response, str) or not response.strip():
-            raise ValueError("Fact must be nonempty text")
-        statement = STATEMENT_TEMPLATE.format(claim=response)
-        ids = self.query_ids(statement).to(self.device)[None]
         with Image.open(path) as original:
             image = original.convert("RGB")
-        pixels = self.image_processor.preprocess(image, return_tensors="pt")["pixel_values"].to(
-            device=self.device, dtype=self.dtype)
+        return self.image_processor.preprocess(image, return_tensors="pt")["pixel_values"][0]
+
+    def verify_batch(self, items, *, batch_size):
+        """Verify (path, question, claim) rows in equal-length batches."""
+        images = BoundedImageCache(self._preprocess, max_size=4)
+
+        def prepared():
+            for path, _, response in items:
+                if not isinstance(response, str) or not response.strip():
+                    raise ValueError("Fact must be nonempty text")
+                statement = STATEMENT_TEMPLATE.format(claim=response)
+                yield str(path), self.query_ids(statement)
+
+        def predict(batch):
+            paths, queries = zip(*batch)
+            ids = self.torch.stack(queries).to(self.device)
+            pixels = self.torch.stack([images.get(path) for path in paths]).to(
+                device=self.device, dtype=self.dtype)
+            return self._predict_batch(ids, pixels)
+
+        return [prediction for _, prediction in ordered_batch_map(
+            prepared(), predict, batch_size=batch_size, batch_key=lambda item: item[1].numel())]
+
+    def _predict_batch(self, ids, pixels):
         self.model.config.use_cache = True
         self.model.config.cache_shape = (2048,)
         with self.torch.inference_mode():
             outputs = self.model.generate(input_ids=ids, images=pixels,
                 attention_mask=self.torch.ones_like(ids), do_sample=False, num_beams=1,
                 max_new_tokens=self.max_new_tokens, use_cache=True, pad_token_id=self.tokenizer.pad_token_id)
-        if outputs.ndim != 2 or outputs.shape[0] != 1 or not self.torch.equal(outputs[:, :ids.shape[1]], ids):
-            raise ValueError("Verifier omitted or changed input prefix")
-        suffix = outputs[0, ids.shape[1]:].cpu().tolist()
+        responses = generated_response_ids(self.torch, self.tokenizer, ids, outputs, source="Verifier")
+        return [self._prediction(suffix, ids.shape[1]) for suffix in responses]
+
+    def _prediction(self, suffix, input_tokens):
         eos = self.tokenizer.eos_token_id
         truncated = eos is None or eos not in suffix
         raw = self.tokenizer.decode(suffix, skip_special_tokens=True, clean_up_tokenization_spaces=False)
         return {"protocol": PROTOCOL["name"], "model_name": self.model_name,
                 "raw_answer": raw, "response_ids": suffix, "generated_tokens": len(suffix),
-                "input_tokens": int(ids.shape[1]), "truncated": truncated,
+                "input_tokens": input_tokens, "truncated": truncated,
                 **parse_answer(raw, truncated=truncated)}

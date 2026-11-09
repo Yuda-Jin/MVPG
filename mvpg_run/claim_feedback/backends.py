@@ -5,6 +5,25 @@ from pathlib import Path
 from typing import Any
 
 
+def generated_response_ids(torch, tokenizer, input_ids, outputs, *, source):
+    """Recover each completion from a prompt-prefixed LLaVA generation."""
+    if (outputs.ndim != 2 or outputs.shape[0] != input_ids.shape[0]
+            or not torch.equal(outputs[:, :input_ids.shape[1]], input_ids)):
+        raise ValueError(f"{source} omitted or changed the input prefix")
+    responses = outputs[:, input_ids.shape[1]:].cpu().tolist()
+    if len(responses) == 1 or tokenizer.eos_token_id is None:
+        return responses
+    eos = tokenizer.eos_token_id
+    pad = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else eos
+    for index, response in enumerate(responses):
+        if eos in response:
+            end = response.index(eos) + 1
+            if any(token != pad for token in response[end:]):
+                raise ValueError(f"{source} generated non-padding tokens after EOS")
+            responses[index] = response[:end]
+    return responses
+
+
 def prepare_multimodal(base, input_ids, attention_mask, labels, images):
     """Normalize the two LLaVA-1.5 interfaces used by the repo and cloud host.
 
@@ -150,11 +169,12 @@ class FGClipVerifier:
 
 
 class LlavaBackend:
-    """Adapter for this repository's patched LLaVA-1.5, one response at a time.
+    """Adapter for this repository's patched LLaVA-1.5.
 
     Vision tower/projector and all original weights stay frozen. Only LLM LoRA
     weights are trainable. Multimodal labels are inspected after image expansion
-    instead of assuming a fixed number of visual patches.
+    instead of assuming a fixed number of visual patches. Equal-length prompts
+    can generate jointly while response training remains per image.
     """
     def __init__(self, model_name, *, device="cuda", precision="bf16",
                  train=False, adapter_path=None, lora_rank=16, lora_alpha=32):
@@ -223,25 +243,34 @@ class LlavaBackend:
 
     def generate(self, record, *, image_root=None, max_new_tokens=256,
                  temperature=0.7, top_p=0.9):
+        return self._generate_records([record], image_root=image_root,
+            max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p)[0]
+
+    def generate_batch(self, records, *, image_root=None, max_new_tokens=256,
+                       temperature=0.7, top_p=0.9):
+        """Generate independent image/answer rows in one model call."""
+        return self._generate_records(list(records), image_root=image_root,
+            max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p)
+
+    def _generate_records(self, records, *, image_root, max_new_tokens, temperature, top_p):
+        if not records:
+            return []
         torch = self.torch
-        query, pixels = self._inputs(record, image_root)
+        queries, images = zip(*(self._inputs(record, image_root) for record in records))
+        if len({ids.shape[1] for ids in queries}) != 1:
+            raise ValueError("LLaVA generation batches require equal-length prompts")
+        query, pixels = torch.cat(queries), torch.cat(images)
         with torch.no_grad():
             result = self.model.generate(
                 inputs=query, images=pixels, attention_mask=torch.ones_like(query),
                 do_sample=temperature > 0, temperature=temperature if temperature > 0 else 1.0,
                 top_p=top_p, max_new_tokens=max_new_tokens, use_cache=True,
                 pad_token_id=self.tokenizer.pad_token_id)
-        seq = result[0]
-        if seq.numel() >= query.shape[1] and torch.equal(seq[:query.shape[1]], query[0]):
-            seq = seq[query.shape[1]:]
-        else:
-            # This adapter supports the repo's prompt-prefixed generation API.
-            # Guessing whether a mismatched prefix is new-only can mislabel text.
-            raise ValueError("Unexpected generation return format: patched LLaVA must return the original prompt prefix")
-        ids = seq.cpu().tolist()
-        return dict(record, response=decode_exact(self.tokenizer, ids), response_ids=ids,
-                    claims=[], generation={"max_new_tokens": max_new_tokens,
-                                            "temperature": temperature, "top_p": top_p})
+        responses = generated_response_ids(torch, self.tokenizer, query, result, source="Patched LLaVA")
+        return [dict(record, response=decode_exact(self.tokenizer, ids), response_ids=ids,
+                     claims=[], generation={"max_new_tokens": max_new_tokens,
+                                             "temperature": temperature, "top_p": top_p})
+                for record, ids in zip(records, responses)]
 
     def _response_training_inputs(self, record, ids, *, image_root=None):
         torch = self.torch
