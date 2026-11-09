@@ -62,3 +62,144 @@ def test_batched_checkpoint_resume_replays_complete_batch(tmp_path):
     assert result["counts"]["optimizer_steps"] == 2
     assert recovered.generations == expected.generations[4:]
     assert torch.equal(recovered.model.weight, expected.model.weight)
+
+
+class SplitBatchBackend(BatchBackend):
+    def __init__(self, fail_on_kl_batch=None):
+        super().__init__()
+        self.fail_on_kl_batch = fail_on_kl_batch
+        self.batch_forwards = []
+
+    def generate_batch(self, sources, **kwargs):
+        self.batch_forwards.append([])
+        return super().generate_batch(sources, **kwargs)
+
+    def _record_forward(self, kind, record):
+        self.batch_forwards[-1].append((kind, record["id"], self.model.weight.detach().clone()))
+
+    def token_nll(self, record, ids, **kwargs):
+        self._record_forward("correction", record)
+        return super().token_nll(record, ids, **kwargs)
+
+    def token_nll_and_reference_kl(self, record, ids, **kwargs):
+        self._record_forward("retention", record)
+        if len(self.batch_forwards) == self.fail_on_kl_batch:
+            raise RuntimeError("intentional interruption after correction")
+        nll = Backend.token_nll(self, record, ids, **kwargs)
+        return nll, self.model.weight[0].square()
+
+
+class CompleteBatchFeedback(Feedback):
+    def feedback_batch(self, generated):
+        return [self(row) for row in generated]
+
+
+def train_split(backend, root, positive_only_ids, **kwargs):
+    return train_online(backend, records(4), CompleteBatchFeedback(positive_only_ids), root,
+        max_attempts=8, budget_unit="attempts", checkpoint_every=2,
+        feedback_routing="split_nll_kl", optimizer_name="adamw", rollout_batch_size=4,
+        batch_update_schedule="split_routed", lr=.01, max_update_norm=.01,
+        audit_loss_change=True, routing_window_size=4, **kwargs)
+
+
+def test_split_routed_schedule_is_opt_in():
+    from run.train_faithscore_online import build_parser
+
+    required = ["--input", "images", "--output-dir", "out", "--model-name", "base", "--verifier-model", "judge"]
+    parser = build_parser()
+    assert parser.parse_args(required).batch_update_schedule == "shared"
+    assert parser.parse_args(required + ["--batch-update-schedule", "split_routed"]).batch_update_schedule == "split_routed"
+
+
+@pytest.mark.parametrize("positive_only_ids", [{"0", "3"}, {"0", "2", "3"}])
+def test_split_routed_corrects_each_answer_before_grouped_kl(tmp_path, positive_only_ids):
+    backend = SplitBatchBackend()
+    manifest = train_split(backend, tmp_path, positive_only_ids)
+    n_corrections = 4 - len(positive_only_ids)
+    steps_per_batch = n_corrections + 1
+    assert manifest["batch_update_schedule"] == "split_routed"
+    assert manifest["counts"] == dict(attempted=8, updated=8, skipped=0,
+                                      optimizer_steps=2 * steps_per_batch)
+    rows = read_rows(tmp_path)
+    for batch_index in range(2):
+        start = 4 * batch_index
+        step_start = steps_per_batch * batch_index
+        batch = rows[start:start + 4]
+        corrections = [row for row in batch if row["update_branch"] == "correction"]
+        retentions = [row for row in batch if row["update_branch"] == "retention"]
+        actor = backend.generated_weights[start]
+        assert len(corrections) == n_corrections
+        assert len(retentions) == len(positive_only_ids)
+        assert all(torch.equal(actor, weights) for weights in backend.generated_weights[start:start + 4])
+        assert [row["actor_update"] for row in batch] == [step_start] * 4
+        assert [row["routed_optimizer_step"] for row in corrections] == list(
+            range(step_start + 1, step_start + n_corrections + 1))
+        assert [row["routed_optimizer_step"] for row in retentions] == (
+            [step_start + steps_per_batch] * len(retentions))
+        assert [row["optimizer_step"] for row in batch] == [step_start + steps_per_batch] * 4
+        assert [row["optimizer_step_advanced_count"] for row in batch] == [0, 0, 0, steps_per_batch]
+
+        forwards = backend.batch_forwards[batch_index]
+        first_forwards = {}
+        for kind, record_id, weights in forwards:
+            first_forwards.setdefault((kind, record_id), weights)
+        assert list(first_forwards) == [(row["update_branch"], row["record_id"])
+                                        for row in corrections + retentions]
+        before_kl = first_forwards[("retention", retentions[0]["record_id"])]
+        assert not torch.equal(actor, before_kl)
+        assert all(torch.equal(before_kl, first_forwards[("retention", row["record_id"])]) for row in retentions)
+        after_batch = backend.generated_weights[start + 4] if batch_index == 0 else backend.model.weight.detach()
+        assert not torch.equal(after_batch, before_kl)
+        previous = actor
+        for row in corrections:
+            own_start = first_forwards[("correction", row["record_id"])]
+            assert torch.equal(own_start, previous)
+            next_step = row["routed_optimizer_step"] - step_start
+            if next_step < n_corrections:
+                previous = first_forwards[("correction", corrections[next_step]["record_id"])]
+            else:
+                previous = before_kl
+            assert not torch.equal(own_start, previous)
+            for column, index in (("positive", 0), ("negative", 1)):
+                assert row[f"{column}_loss_after"] == pytest.approx(float(previous[0, index] ** 2 + 1))
+                before_retention = f"{column}_loss_before_retention"
+                if next_step == n_corrections:
+                    assert row[before_retention] == pytest.approx(float(before_kl[0, index] ** 2 + 1))
+                else:
+                    assert before_retention not in row
+                assert row[f"{column}_loss_after_batch"] == pytest.approx(float(after_batch[0, index] ** 2 + 1))
+
+
+def test_split_routed_resume_rolls_back_unsealed_corrections(tmp_path):
+    positive_only_ids = {"0", "3"}
+    expected = SplitBatchBackend()
+    full = tmp_path / "full"
+    train_split(expected, full, positive_only_ids)
+    interrupted = SplitBatchBackend(fail_on_kl_batch=2)
+    root = tmp_path / "resume"
+    with pytest.raises(RuntimeError, match="intentional interruption after correction"):
+        train_split(interrupted, root, positive_only_ids)
+
+    # The first rollout crossed step two, so its complete three-step boundary was sealed.
+    pointer = json.loads((root / "latest_checkpoint.json").read_text())
+    assert (pointer["attempted"], pointer["updated"], pointer["optimizer_steps"]) == (4, 4, 3)
+    assert len(read_rows(root)) == 4
+    assert not torch.equal(interrupted.model.weight.detach(), expected.generated_weights[4])
+
+    recovered = SplitBatchBackend()
+    result = train_split(recovered, root, positive_only_ids, resume="auto")
+    assert result["counts"]["optimizer_steps"] == 6
+    assert recovered.generations == expected.generations[4:]
+    assert torch.equal(recovered.model.weight, expected.model.weight)
+
+    def final_optimizer_state(directory):
+        pointer = json.loads((directory / "latest_checkpoint.json").read_text())
+        return torch.load(directory / pointer["path"] / "optimizer_state.pt", weights_only=True)
+
+    uninterrupted, resumed = final_optimizer_state(full), final_optimizer_state(root)
+    assert uninterrupted["param_groups"] == resumed["param_groups"]
+    assert uninterrupted["state"].keys() == resumed["state"].keys()
+    for index, state in uninterrupted["state"].items():
+        assert float(state["step"]) == 6
+        for key in ("step", "exp_avg", "exp_avg_sq"):
+            assert torch.equal(state[key], resumed["state"][index][key])

@@ -585,15 +585,18 @@ def response_step(model_or_parameters, positive_loss, negative_loss, *,
     return stats
 
 
-def commit_response_batch(model_or_parameters, proposals, *, optimizer, lr, max_update_norm):
+def commit_response_batch(model_or_parameters, proposals, *, optimizer, lr, max_update_norm,
+                          protect_mean_positive=False):
     """Mean valid response-local directions and commit one bounded AdamW step.
 
     All proposals must be evaluated at the same current parameters. The shared
-    displacement is audited against each response separately, without imposing
-    cross-response projection constraints or requiring its signs to agree.
+    displacement is audited against each response separately. A positive-only
+    batch can also constrain the displacement against its mean loss gradient.
     """
     lr = _number("lr", lr, strict=True)
     max_update_norm = _number("max_update_norm", max_update_norm, strict=True)
+    if type(protect_mean_positive) is not bool:
+        raise ValueError("protect_mean_positive must be a boolean")
     params = _parameters(model_or_parameters)
     proposals = list(proposals)
     if any(len(item.parameters) != len(params) or
@@ -601,6 +604,9 @@ def commit_response_batch(model_or_parameters, proposals, *, optimizer, lr, max_
            for item in proposals):
         raise ValueError("Batch directions must use the same trainable parameters in order")
     valid = [item for item in proposals if item.direction is not None]
+    if protect_mean_positive and any(item.positive_gradient is None or item.negative_gradient is not None
+                                     for item in valid):
+        raise ValueError("Mean-positive protection requires positive-only directions")
     stats = {"mode": "modulated_batch", "skipped": True, "reason": "no_selected_objective",
              "actual_update_norm": 0.0, "direction_norm": 0.0, "rounding_backoffs": 0,
              "optimizer_state_advanced": False, "sample_audits": [{} for _ in proposals],
@@ -631,7 +637,8 @@ def commit_response_batch(model_or_parameters, proposals, *, optimizer, lr, max_
             audits.append(audit)
         return audits
 
-    return _adamw_candidate(params, optimizer, direction, None, None, stats, lr=lr,
-        max_update_norm=max_update_norm, protected_mode=False, use_positive=False,
-        use_negative=False, protection_tolerance=0.0, correction_tolerance=0.0,
+    g_pos = [-value for value in direction] if protect_mean_positive else None
+    return _adamw_candidate(params, optimizer, direction, g_pos, None, stats, lr=lr,
+        max_update_norm=max_update_norm, protected_mode=protect_mean_positive, use_positive=protect_mean_positive,
+        use_negative=False, protection_tolerance=1e-12, correction_tolerance=0.0,
         audit_displacement=audit_displacement)

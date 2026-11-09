@@ -33,6 +33,10 @@ def named_training_scalars(row):
             pairs["reference_kl"] = "positive_loss"
             pairs["reference_kl_after"] = "positive_loss_after"
     pairs.update(negative_nll="negative_loss", negative_nll_after="negative_loss_after")
+    if row.get("update_branch") == "correction":
+        for polarity in ("positive", "negative"):
+            for stage in ("before_retention", "after_batch"):
+                pairs[f"{polarity}_nll_{stage}"] = f"{polarity}_loss_{stage}"
     result = {}
     for target, source in pairs.items():
         value = row.get(source)
@@ -43,6 +47,8 @@ def named_training_scalars(row):
     for name in ("positive_nll", "negative_nll", "reference_kl"):
         if name in result and name + "_after" in result:
             result[name + "_delta"] = result[name + "_after"] - result[name]
+        if name + "_before_retention" in result and name + "_after_batch" in result:
+            result[name + "_retention_step_delta"] = result[name + "_after_batch"] - result[name + "_before_retention"]
     return result
 
 
