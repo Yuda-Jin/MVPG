@@ -331,6 +331,35 @@ def test_sealed_per_sample_protocol_cannot_switch_retention_objective(tmp_path):
         train_per_sample(SplitBatchBackend(), tmp_path, resume="auto", retention_objective="reference_kl")
 
 
+def test_per_sample_reference_kl_audits_preserve_own_step_before_later_answers(tmp_path):
+    backend = SplitBatchBackend()
+    train_per_sample(backend, tmp_path, retention_objective="reference_kl")
+    rows = read_rows(tmp_path)
+    different_audits = 0
+    for batch_index in range(2):
+        batch = rows[batch_index * 4:batch_index * 4 + 4]
+        first_forwards = {}
+        for kind, record_id, weights in backend.batch_forwards[batch_index]:
+            first_forwards.setdefault((kind, record_id), weights)
+        before_steps = list(first_forwards.values())
+        after_batch = (backend.generated_weights[4] if batch_index == 0
+                       else backend.model.weight.detach())
+        for index, row in enumerate(batch):
+            if row["update_branch"] != "retention":
+                continue
+            # The next answer's training forward observes this answer's own
+            # committed step, before subsequent answers can alter its KL.
+            after_own_step = before_steps[index + 1] if index < 3 else after_batch
+            expected_own = float(after_own_step[0].square().mean())
+            expected_batch = float(after_batch[0].square().mean())
+            assert row["positive_reference_kl_after"] == pytest.approx(expected_own, rel=1e-9, abs=1e-9)
+            assert row["positive_reference_kl_after_batch"] == pytest.approx(expected_batch, rel=1e-9, abs=1e-9)
+            assert row["positive_loss_after"] == pytest.approx(.1 * expected_own)
+            assert row["positive_loss_after_batch"] == pytest.approx(.1 * expected_batch)
+            different_audits += abs(expected_own - expected_batch) > 1e-7
+    assert different_audits > 0, "The fixture must distinguish own-step from later-answer effects"
+
+
 def test_retention_objective_is_opt_in_and_requires_routed_feedback(tmp_path):
     from run.train_faithscore_online import build_parser
     args = ["--input", "images", "--output-dir", "out", "--model-name", "base", "--verifier-model", "judge"]

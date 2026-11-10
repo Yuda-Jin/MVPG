@@ -873,7 +873,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             row["positive_loss_" + suffix] = coefficient * positive_after if positive_after is not None else None
             row["negative_loss_" + suffix] = float(n_after.detach()) if n_after is not None else None
             if positive_objective == "reference_kl" or branch == "retention":
-                row["positive_reference_kl_after"] = positive_after
+                row["positive_reference_kl_" + suffix] = positive_after
             if optimizer is not None:
                 row["audit_forward_mode"] = "grad_enabled_before_and_after"
             del p_after, n_after
