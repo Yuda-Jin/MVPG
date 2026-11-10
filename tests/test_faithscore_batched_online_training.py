@@ -246,17 +246,18 @@ def test_per_sample_routed_recomputes_and_updates_each_answer_in_original_order(
     assert plan["settings"]["answer_routing"]["retention_nll_coefficient"] == 1
 
 
-def test_per_sample_resume_replays_interrupted_batch_and_preserves_moments(tmp_path):
+@pytest.mark.parametrize("retention_objective", [None, "reference_kl"])
+def test_per_sample_resume_replays_interrupted_batch_and_preserves_moments(tmp_path, retention_objective):
     expected = SplitBatchBackend()
-    train_per_sample(expected, tmp_path / "full")
+    train_per_sample(expected, tmp_path / "full", retention_objective=retention_objective)
     interrupted = SplitBatchBackend(fail_on_kl_batch=2)
     root = tmp_path / "resume"
     with pytest.raises(RuntimeError, match="intentional interruption"):
-        train_per_sample(interrupted, root)
+        train_per_sample(interrupted, root, retention_objective=retention_objective)
     pointer = json.loads((root / "latest_checkpoint.json").read_text())
     assert pointer["attempted"] == pointer["optimizer_steps"] == 4
     recovered = SplitBatchBackend()
-    result = train_per_sample(recovered, root, resume="auto")
+    result = train_per_sample(recovered, root, resume="auto", retention_objective=retention_objective)
     assert result["counts"]["optimizer_steps"] == 8
     assert recovered.generations == expected.generations[4:]
     assert torch.equal(recovered.model.weight, expected.model.weight)
@@ -277,3 +278,66 @@ def test_per_sample_skips_do_not_advance_optimizer(tmp_path):
         lr=.01, max_update_norm=.01)
     assert result["counts"] == dict(attempted=8, updated=6, skipped=2, optimizer_steps=6)
     assert [row["routed_optimizer_step"] for row in read_rows(tmp_path) if not row["skipped"]] == list(range(1, 7))
+
+
+def test_per_sample_reference_kl_uses_no_student_nll_gradient_and_no_grouped_step(tmp_path):
+    class PureKLBackend(SplitBatchBackend):
+        def token_nll_and_reference_kl(self, record, ids, **kwargs):
+            _, kl = super().token_nll_and_reference_kl(record, ids, **kwargs)
+            # Make the unused NLL oppose KL. Any NLL backprop would fail here,
+            # rather than letting an aligned toy loss hide an unwanted term.
+            nll = 10 - self.model.weight[0].square()
+            if torch.is_grad_enabled():
+                def forbid_nll_gradient(gradient):
+                    raise AssertionError("Pure KL must not differentiate student NLL")
+                nll.register_hook(forbid_nll_gradient)
+            return nll, kl
+
+    backend = PureKLBackend()
+    manifest = train_per_sample(backend, tmp_path, retention_objective="reference_kl")
+    assert manifest["counts"] == dict(attempted=8, updated=8, skipped=0, optimizer_steps=8)
+    rows = read_rows(tmp_path)
+    assert [row["routed_optimizer_step"] for row in rows] == list(range(1, 9))
+    for batch_index in range(2):
+        first_forwards = {}
+        for kind, record_id, weights in backend.batch_forwards[batch_index]:
+            first_forwards.setdefault((kind, record_id), weights)
+        batch = rows[batch_index * 4:batch_index * 4 + 4]
+        assert list(first_forwards) == [(row["update_branch"], row["record_id"]) for row in batch]
+        weights = list(first_forwards.values())
+        assert all(not torch.equal(left, right) for left, right in zip(weights, weights[1:]))
+    for row in rows:
+        if row["update_branch"] == "retention":
+            assert row["positive_objective"] == "reference_kl"
+            assert row["negative_loss"] is None
+            assert row["positive_loss"] == pytest.approx(.1 * row["positive_reference_kl"])
+            assert row["positive_loss_after"] < row["positive_loss"]
+            assert row["actual_positive_dot"] <= 0
+            assert row["effective_max_update_norm"] == .001
+            assert not row["projection_applied"]
+            assert "retention_nll_loss" not in row
+        else:
+            assert row["positive_objective"] == "nll"
+            assert row["negative_loss"] is not None
+    plan = json.loads((tmp_path / "plan.json").read_text())
+    assert plan["settings"]["answer_routing"]["retention_objective"] == "reference_kl_only"
+    assert plan["settings"]["answer_routing"]["retention_nll_coefficient"] == 0
+    assert plan["settings"]["optimizer"]["update_policy"] == "per_sample_correction_or_reference_kl_v1"
+
+
+def test_sealed_per_sample_protocol_cannot_switch_retention_objective(tmp_path):
+    train_per_sample(SplitBatchBackend(), tmp_path)
+    with pytest.raises(ValueError, match="unchanged protocol"):
+        train_per_sample(SplitBatchBackend(), tmp_path, resume="auto", retention_objective="reference_kl")
+
+
+def test_retention_objective_is_opt_in_and_requires_routed_feedback(tmp_path):
+    from run.train_faithscore_online import build_parser
+    args = ["--input", "images", "--output-dir", "out", "--model-name", "base", "--verifier-model", "judge"]
+    assert build_parser().parse_args(args).retention_objective is None
+    assert build_parser().parse_args(args + ["--retention-objective", "reference_kl"]).retention_objective == "reference_kl"
+    with pytest.raises(ValueError, match="requires split_nll_kl"):
+        train_online(BatchBackend(), records(4), BatchFeedback(), tmp_path, retention_objective="reference_kl")
+    with pytest.raises(ValueError, match="requires per_sample_routed"):
+        train_online(BatchBackend(), records(4), BatchFeedback(), tmp_path,
+                     feedback_routing="split_nll_kl", retention_objective="nll_protected_kl")

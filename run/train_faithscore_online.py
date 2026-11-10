@@ -19,6 +19,8 @@ def build_parser():
     parser.add_argument("--verifier-model", required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--verifier-device", default="cuda")
+    parser.add_argument("--share-verifier-backbone", action="store_true",
+                        help="Use the student's identical frozen base for FaithScore with LoRA disabled")
     parser.add_argument("--precision", choices=("bf16", "fp16", "fp32"), default="bf16")
     parser.add_argument("--image-root", default=".")
     parser.add_argument("--max-updates", type=int, default=5000)
@@ -36,7 +38,9 @@ def build_parser():
     parser.add_argument("--rollout-batch-size", type=int, default=1,
                         help="Images generated from the same actor snapshot before optimization")
     parser.add_argument("--batch-update-schedule", choices=("shared", "split_routed", "per_sample_routed"), default="shared",
-                        help="Shared step, separate corrections plus mean KL, or individual corrections and NLL-protected KL")
+                        help="Shared step, separate corrections plus mean KL, or one step per valid response")
+    parser.add_argument("--retention-objective", choices=("reference_kl", "nll_protected_kl"),
+                        help="All-positive objective; omitted preserves the previous schedule-specific protocol")
     parser.add_argument("--decomposition-batch-size", type=int, default=1,
                         help="Answers per DeepSeek request, with separate requests overlapped within the rollout batch")
     parser.add_argument("--verifier-batch-size", type=int, default=1,
@@ -145,6 +149,26 @@ def make_backend(args):
     return backend
 
 
+def _validate_shared_verifier_args(args):
+    """Sharing changes allocation only: the frozen verifier must be the same base."""
+    if not args.share_verifier_backbone:
+        return
+    if Path(args.model_name).expanduser().resolve() != Path(args.verifier_model).expanduser().resolve():
+        raise ValueError("shared verifier requires identical student base and verifier model paths")
+    import torch
+    student_device, verifier_device = torch.device(args.device), torch.device(args.verifier_device)
+    if student_device.type != verifier_device.type:
+        raise ValueError("shared verifier requires the same student and verifier device")
+    if student_device != verifier_device:
+        if student_device.type == "cuda":
+            current = torch.cuda.current_device()
+            indices = [device.index if device.index is not None else current
+                       for device in (student_device, verifier_device)]
+            if indices[0] == indices[1]:
+                return
+        raise ValueError("shared verifier requires the same student and verifier device")
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -154,6 +178,10 @@ def main(argv=None):
         parser.error("decomposition batch size cannot exceed the rollout batch size")
     if args.batch_update_schedule in ("split_routed", "per_sample_routed") and args.rollout_batch_size < 2:
         parser.error(f"{args.batch_update_schedule} requires a rollout batch size of at least two")
+    try:
+        _validate_shared_verifier_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     import fcntl
     lock_path = Path(args.output_dir).resolve().parent / (Path(args.output_dir).name + ".training.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -171,8 +199,15 @@ def main(argv=None):
     records = [{"id": str(r["id"]), "image": r["image"], "question": r["question"],
                 "response": "", "claims": [], "metadata": r.get("metadata", {})} for r in raw]
     seed_everything(args.seed)
-    feedback = make_feedback(args)
-    backend = make_backend(args)
+    if args.share_verifier_backbone:
+        from mvpg_run.claim_feedback.faithscore_verifier import FaithScoreVerifier
+        backend = make_backend(args)
+        verifier = FaithScoreVerifier.from_backend(backend, model_name=args.verifier_model,
+            max_new_tokens=args.verifier_max_new_tokens)
+        feedback = make_feedback(args, verifier=verifier)
+    else:
+        feedback = make_feedback(args)
+        backend = make_backend(args)
     configuration = {"model_name": str(Path(args.model_name).resolve()),
         "precision": args.precision, "verifier_model": str(Path(args.verifier_model).resolve()),
         "input": str(Path(args.input).resolve()),
@@ -180,6 +215,10 @@ def main(argv=None):
         "gradient_checkpointing": True, "lora_rank": args.lora_rank, "lora_alpha": args.lora_alpha}
     if args.canonicalize_uncertainty:
         configuration["canonicalize_uncertainty"] = True
+    if args.share_verifier_backbone:
+        configuration["verifier_execution"] = "shared_frozen_base_with_student_lora_disabled_v1"
+    if args.retention_objective is not None:
+        configuration["retention_objective"] = args.retention_objective
     if args.positive_objective == "reference_kl":
         configuration["positive_objective"] = args.positive_objective
     if args.feedback_routing == "split_nll_kl":
@@ -218,6 +257,7 @@ def main(argv=None):
         budget_unit=args.budget_unit, checkpoint_every_attempts=args.checkpoint_every_attempts,
         positive_objective=args.positive_objective, feedback_routing=args.feedback_routing,
         retention_kl_coefficient=args.retention_kl_coefficient,
+        retention_objective=args.retention_objective,
         continue_from=args.continue_from, routing_window_start=args.routing_window_start,
         routing_window_size=args.routing_window_size, rollout_batch_size=args.rollout_batch_size,
         batch_update_schedule=args.batch_update_schedule)

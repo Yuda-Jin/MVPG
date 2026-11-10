@@ -89,3 +89,33 @@ def test_negation_or_uncertainty_cannot_be_lost_in_short_anchor(source,text):
     result = parse(source,[fact(text)])
     assert not result["claims"]
     assert result["metadata"]["decomposition"]["rejected"][0]["reason"].startswith("negated_or_hedged")
+
+
+def test_shared_verifier_injection_records_allocation_without_changing_protocol(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from mvpg_run.claim_feedback import faithscore_verifier
+    from mvpg_run.claim_feedback.faithscore_runtime import make_feedback
+
+    monkeypatch.setenv("GPT_MODEL", "fixture-decomposer")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    loaded = []
+
+    def load_verifier(*args, **kwargs):
+        loaded.append(kwargs)
+        return SimpleNamespace(max_new_tokens=64)
+
+    monkeypatch.setattr(faithscore_verifier, "FaithScoreVerifier", load_verifier)
+    options = dict(env_file=None, decomposer_model=None, verifier_model="/fixture/13b",
+                   verifier_device="cpu", precision="bf16", output_dir=str(tmp_path),
+                   canonicalize_uncertainty=True)
+    separate = make_feedback(SimpleNamespace(**options))
+    shared = make_feedback(SimpleNamespace(**options, share_verifier_backbone=True),
+                           verifier=separate.verifier)
+    assert len(loaded) == 1
+    assert shared.verifier is separate.verifier
+    assert shared.decomposition_prompt == separate.decomposition_prompt
+    shared_protocol = dict(shared.protocol)
+    assert shared_protocol.pop("verifier_execution") == "shared_frozen_base_with_student_lora_disabled_v1"
+    assert shared_protocol == separate.protocol
+    with pytest.raises(ValueError, match="requires an injected"):
+        make_feedback(SimpleNamespace(**options, share_verifier_backbone=True))

@@ -7,7 +7,10 @@ abstentions. The original contains-yes rule is retained separately for audit.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
+import copy
 import re
+import threading
 
 from .backends import generated_response_ids
 from mvpg_run.eval_batch import BoundedImageCache, ordered_batch_map
@@ -53,6 +56,107 @@ class FaithScoreVerifier:
         self.model, self.tokenizer, self.image_processor, self.dtype = load_model_and_tokenizer(
             model_name, bits=16, fp16=precision == "fp16", bf16=precision == "bf16", device=device)
         self.model.eval().requires_grad_(False)
+        self._shared_model = False
+        self._inference_lock = threading.Lock()
+
+    @classmethod
+    def from_backend(cls, backend, *, model_name=None, max_new_tokens=32):
+        """Reuse a student's frozen base, with its LoRA disabled for verification.
+
+        This is for a serial rollout/feedback/update loop, with no outstanding
+        student backward pass. It does not permit concurrent student training.
+        No model weights are copied or reloaded, and student trainability is not
+        changed at construction. The caller verifies that the requested verifier
+        checkpoint and precision match this backend's original frozen base.
+        """
+        if type(max_new_tokens) is not int or max_new_tokens < 1:
+            raise ValueError("Invalid verifier token budget")
+        model = backend.model
+        if not callable(getattr(model, "disable_adapter", None)):
+            raise ValueError("Shared verification requires a disable_adapter context")
+        if any(p.requires_grad and "lora_" not in name for name, p in model.named_parameters()):
+            raise ValueError("Shared verification requires all non-LoRA parameters frozen")
+        if any(getattr(module, "disable_adapters", False) is True for module in model.modules()):
+            raise ValueError("Student adapters must be enabled before shared verification")
+        name = model_name if model_name is not None else getattr(backend, "model_name", None)
+        if not name:
+            raise ValueError("Shared verification requires the original base model name")
+        verifier = cls.__new__(cls)
+        verifier.torch, verifier.device, verifier.dtype = backend.torch, backend.device, backend.dtype
+        verifier.model, verifier.tokenizer = model, backend.tokenizer
+        verifier.image_processor = backend.image_processor
+        verifier.model_name, verifier.max_new_tokens = str(name), max_new_tokens
+        verifier._shared_model = True
+        # Multiple verifier facades for one student must not overlap their
+        # temporary adapter/config changes. Training itself remains serial.
+        lock = getattr(model, "_faithscore_verification_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            model._faithscore_verification_lock = lock
+        verifier._inference_lock = lock
+        return verifier
+
+    @contextmanager
+    def _frozen_inference(self):
+        """Temporarily use the frozen model and restore state even on failure."""
+        lock = getattr(self, "_inference_lock", None)
+        if lock is None:
+            lock = self._inference_lock = threading.Lock()
+        if not lock.acquire(blocking=False):
+            raise RuntimeError("FaithScore verification cannot overlap on a shared model")
+        missing = object()
+        modes, trainability, config_states, generation_states = [], [], [], []
+        try:
+            modules = list(self.model.modules()) if callable(getattr(self.model, "modules", None)) else [self.model]
+            modes = [(module, module.training) for module in modules if hasattr(module, "training")]
+            parameters = self.model.parameters() if callable(getattr(self.model, "parameters", None)) else []
+            trainability = [(parameter, parameter.requires_grad) for parameter in parameters]
+            shared = getattr(self, "_shared_model", False)
+            if shared:
+                if any(p.requires_grad and "lora_" not in n for n, p in self.model.named_parameters()):
+                    raise ValueError("Shared verification requires all non-LoRA parameters frozen")
+                if any(getattr(module, "disable_adapters", False) is True for module in modules):
+                    raise RuntimeError("Student adapters were already disabled before verification")
+            configs = {id(config): config for module in modules
+                       if (config := getattr(module, "config", None)) is not None}
+            config_states = [(config, name, getattr(config, name, missing))
+                             for config in configs.values() for name in ("use_cache", "cache_shape")]
+            # HF/PEFT may mutate or replace generation_config during generate.
+            # Give generation disposable config objects, retaining the original
+            # references and attribute presence for every owner in the model.
+            generation_states = [(module, vars(module).get("generation_config", missing)) for module in modules]
+            copies = {}
+            for module, value in generation_states:
+                if value is not missing:
+                    if id(value) not in copies:
+                        copies[id(value)] = copy.deepcopy(value)
+                    module.generation_config = copies[id(value)]
+            if callable(getattr(self.model, "eval", None)):
+                self.model.eval()
+            self.model.config.use_cache = True
+            self.model.config.cache_shape = (2048,)
+            context = self.model.disable_adapter() if shared else nullcontext()
+            with context, self.torch.inference_mode():
+                yield
+        finally:
+            for module, value in generation_states:
+                if value is missing:
+                    if "generation_config" in vars(module):
+                        delattr(module, "generation_config")
+                else:
+                    module.generation_config = value
+            for config, name, value in config_states:
+                if value is missing:
+                    if hasattr(config, name):
+                        delattr(config, name)
+                else:
+                    setattr(config, name, value)
+            # Older PEFT versions re-enable adapter gradients on context exit.
+            for parameter, requires_grad in trainability:
+                parameter.requires_grad_(requires_grad)
+            for module, training in modes:
+                module.training = training
+            lock.release()
 
     def query_ids(self, statement):
         from llava.conversation import conv_templates
@@ -97,9 +201,7 @@ class FaithScoreVerifier:
             prepared(), predict, batch_size=batch_size, batch_key=lambda item: item[1].numel())]
 
     def _predict_batch(self, ids, pixels):
-        self.model.config.use_cache = True
-        self.model.config.cache_shape = (2048,)
-        with self.torch.inference_mode():
+        with self._frozen_inference():
             outputs = self.model.generate(input_ids=ids, images=pixels,
                 attention_mask=self.torch.ones_like(ids), do_sample=False, num_beams=1,
                 max_new_tokens=self.max_new_tokens, use_cache=True, pad_token_id=self.tokenizer.pad_token_id)

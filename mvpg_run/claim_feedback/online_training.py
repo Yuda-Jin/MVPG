@@ -403,6 +403,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                  weight_decay=0.0, init_checkpoint=None, budget_unit="updates",
                  checkpoint_every_attempts=None, positive_objective="nll",
                  feedback_routing="legacy", retention_kl_coefficient=0.1,
+                 retention_objective=None,
                  continue_from=None, routing_window_start=None, routing_window_size=100,
                  rollout_batch_size=1, batch_update_schedule="shared"):
     """Generate text with the current actor before each rollout batch.
@@ -435,9 +436,11 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     then one separate step on the mean KL objective at the updated parameters.
     Image-level counts track participation; optimizer steps are counted separately.
     The per_sample_routed schedule instead updates each valid answer in original
-    rollout order. Supported answers descend NLL plus reference KL after removing
-    the KL component opposing the current NLL gradient. The NLL term has weight
-    one; the retention coefficient still scales KL and the whole retention cap.
+    rollout order. With ``retention_objective='reference_kl'``, supported answers
+    each take their own pure reference-KL step. Omitting this option preserves
+    the earlier per-sample protocol: NLL plus reference KL after removing the KL
+    component opposing the current NLL gradient. The retention coefficient
+    scales the KL objective and the whole retention cap in either protocol.
     """
     import torch
     if continue_from and resume not in (None, "auto"):
@@ -465,6 +468,15 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     if feedback_routing not in ("legacy", "split_nll_kl"):
         raise ValueError("feedback_routing must be legacy or split_nll_kl")
     routed = feedback_routing == "split_nll_kl"
+    if retention_objective not in (None, "reference_kl", "nll_protected_kl"):
+        raise ValueError("retention_objective must be reference_kl or nll_protected_kl")
+    if retention_objective is not None and not routed:
+        raise ValueError("retention_objective requires split_nll_kl feedback routing")
+    if retention_objective == "nll_protected_kl" and not per_sample_routed:
+        raise ValueError("nll_protected_kl requires per_sample_routed updates")
+    # Keep the original settings/signatures unchanged unless the new pure-KL
+    # per-sample variant is explicitly selected; old sealed runs remain distinct.
+    nll_protected_retention = per_sample_routed and retention_objective != "reference_kl"
     if routed:
         if positive_objective != "nll":
             raise ValueError("split_nll_kl requires positive_objective=nll for correction")
@@ -496,7 +508,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         raise ValueError("checkpoint_every_attempts must be a positive integer or None")
     optimizer_settings = _optimizer_settings(optimizer_name, lr, optimizer_betas, optimizer_eps, weight_decay)
     if per_sample_routed:
-        optimizer_settings["update_policy"] = "per_sample_correction_or_nll_protected_kl_v1"
+        optimizer_settings["update_policy"] = ("per_sample_correction_or_nll_protected_kl_v1"
+            if nll_protected_retention else "per_sample_correction_or_reference_kl_v1")
     elif split_routed:
         optimizer_settings["update_policy"] = "separate_projected_correction_steps_then_guarded_mean_kl_step"
     elif batched:
@@ -539,7 +552,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         settings.update(batch_update_schedule=batch_update_schedule,
                         batch_update="sequential_original_order_one_adamw_per_valid_response",
                         batch_audit="individual_actual_step_and_end_of_batch_nll_and_kl",
-                        batch_cap_policy="full_cap_per_correction_scaled_cap_per_nll_protected_kl")
+                        batch_cap_policy=("full_cap_per_correction_scaled_cap_per_nll_protected_kl"
+                            if nll_protected_retention else "full_cap_per_correction_scaled_cap_per_reference_kl"))
     if positive_objective == "reference_kl":
         settings.update(positive_objective=positive_objective,
                         positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
@@ -557,13 +571,19 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             gate="nonempty_all_supported_positive_weight_no_rejected_or_unresolved_claims",
             retention_alignment="no_boundary_crossing_truncated_or_unresolved_claims",
         )
-        if per_sample_routed:
+        if nll_protected_retention:
             routing_settings.update(
                 retention_objective="supported_nll_plus_conflict_projected_reference_kl_v1",
                 retention_nll_coefficient=1.0,
                 retention_projection="remove_opposing_kl_component_against_current_supported_nll_gradient",
                 retention_actual_delta_guard="supported_nll_first_order_nonincrease",
                 retention_coefficient_policy="multiply_KL_only_and_scale_whole_retention_actual_delta_cap")
+        elif per_sample_routed:
+            routing_settings.update(
+                retention_objective="reference_kl_only",
+                retention_nll_coefficient=0.0,
+                retention_projection="none_against_student_nll",
+                retention_actual_delta_guard="reference_kl_first_order_nonincrease")
         settings.update(feedback_routing=feedback_routing, answer_routing=routing_settings,
                         retention_kl_coefficient=float(retention_kl_coefficient),
                         retention_max_update_norm=routing_settings["retention_max_update_norm"],
@@ -720,7 +740,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         optimizer_state="sealed AdamW moments; protected correction steps and separate capped KL step")
     if per_sample_routed:
         manifest.update(batch_update_schedule=batch_update_schedule,
-                        optimizer_state="sealed AdamW moments; individually guarded correction and NLL-protected KL steps")
+                        optimizer_state=("sealed AdamW moments; individually guarded correction and NLL-protected KL steps"
+                            if nll_protected_retention else
+                            "sealed AdamW moments; individual correction and pure reference KL steps"))
     if positive_objective == "reference_kl":
         manifest.update(positive_objective=positive_objective,
                         positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
@@ -799,7 +821,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         return positive_nll, positive_kl, stats
 
     def apply_update(row, feedback, ids, units, branch, *, proposal_only=False):
-        if per_sample_routed and branch == "retention":
+        if nll_protected_retention and branch == "retention":
             pos, kl, stats = retention_objectives(feedback, ids, units)
             row["objectives"] = stats
             cap = max_update_norm * retention_kl_coefficient
@@ -835,7 +857,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
 
     def audit_update(row, feedback, ids, units, branch, *, suffix="after"):
         if audit_loss_change and not row["skipped"]:
-            if per_sample_routed and branch == "retention":
+            if nll_protected_retention and branch == "retention":
                 with torch.enable_grad():
                     p_after, kl_after, _ = retention_objectives(feedback, ids, units)
                 row["positive_loss_" + suffix] = float(p_after.detach())
@@ -1024,7 +1046,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                                                       else ("skip", "feedback_failed"))
                         row.update(feedback_routing=feedback_routing, update_branch=update_branch,
                                    positive_objective="reference_kl" if update_branch == "retention" else "nll")
-                        if per_sample_routed and update_branch == "retention":
+                        if nll_protected_retention and update_branch == "retention":
                             row["positive_objective"] = "nll_protected_kl"
                     if budget_unit == "attempts":
                         feedback_status = ("feedback_failed" if feedback_error is not None else

@@ -252,7 +252,7 @@ def _load_environment(path):
 
 
 class FaithScoreOnlineFeedback:
-    def __init__(self, args):
+    def __init__(self, args, *, verifier=None):
         _load_environment(args.env_file)
         from .diagnostics import _endpoint
         from .faithscore_verifier import FaithScoreVerifier
@@ -272,14 +272,20 @@ class FaithScoreOnlineFeedback:
         if not self.api_model or not self.api_key:
             raise ValueError("text decomposer requires GPT_MODEL and OPENAI_API_KEY in the environment file")
         self.endpoint = _endpoint(os.environ.get("OPENAI_ENDPOINT", "https://api.openai.com/v1"))
-        self.verifier = FaithScoreVerifier(args.verifier_model, device=args.verifier_device,
-            precision=args.precision, max_new_tokens=getattr(args, "verifier_max_new_tokens", 64))
+        shared_backbone = getattr(args, "share_verifier_backbone", False)
+        if shared_backbone and verifier is None:
+            raise ValueError("shared verifier backbone requires an injected frozen-base verifier")
+        self.verifier = verifier if verifier is not None else FaithScoreVerifier(
+            args.verifier_model, device=args.verifier_device, precision=args.precision,
+            max_new_tokens=getattr(args, "verifier_max_new_tokens", 64))
         details = Path(args.output_dir) / "details"
         self.journal = details / "feedback_attempts.jsonl"
         self.protocol = dict(CANONICAL_PROTOCOL if self.canonicalize_uncertainty else PROTOCOL,
                              decomposer_model=self.api_model,
                              endpoint=self.endpoint, verifier_model=str(args.verifier_model),
                              verifier_max_new_tokens=self.verifier.max_new_tokens)
+        if shared_backbone:
+            self.protocol["verifier_execution"] = "shared_frozen_base_with_student_lora_disabled_v1"
         if self.rollout_batch_size > 1:
             self.protocol.update(decomposition_batch_size=self.decomposition_batch_size,
                                  verifier_batch_size=self.verifier_batch_size,
@@ -386,5 +392,5 @@ class FaithScoreOnlineFeedback:
         return results
 
 
-def make_feedback(args):
-    return FaithScoreOnlineFeedback(args)
+def make_feedback(args, *, verifier=None):
+    return FaithScoreOnlineFeedback(args, verifier=verifier)
