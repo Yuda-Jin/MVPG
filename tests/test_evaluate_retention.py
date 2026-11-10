@@ -219,3 +219,69 @@ def test_explicit_snapshot_protocol_uses_sealed_update_count(tmp_path, monkeypat
     assert seen == [checkpoint.resolve()]
     assert protocol["checkpoints"][0]["step"] == 47
     assert protocol["evaluation_mode"] == "single_checkpoint_without_fresh_baseline"
+    assert "object_mode" not in protocol
+
+    coco = data / "coco/annotations"
+    coco.mkdir(parents=True)
+    for name in ("captions_train2014.json", "captions_val2014.json", "instances_train2014.json", "instances_val2014.json"):
+        (coco / name).write_text("{}", encoding="utf-8")
+    args.object_mode = "local"
+    local = er.make_protocol(args, {})
+    assert local["object_mode"] == "local"
+    extra = set(local["sources_sha256"]) - set(protocol["sources_sha256"])
+    assert {Path(path).name for path in extra} == {p.name for p in coco.iterdir()} | {"synonyms_refine.txt"}
+
+
+def test_local_mode_uses_eleven_stages_and_preserves_checkpoint_counts(tmp_path, monkeypatch):
+    args = er.parse_args(["--checkpoint", str(tmp_path / "ckpt"), "--single-checkpoint",
+                         "--output-dir", str(tmp_path / "eval"), "--data-root", str(tmp_path),
+                         "--object-mode", "local", "--no-register"])
+    assert args.object_mode == "local" and args.no_register
+    info = dict(step=4200, checkpoint=str(args.checkpoint), attempted=5000, optimizer_steps=3100)
+    protocol = dict(schema="test", judge={"model": "deepseek-flash"}, scope={},
+                    checkpoints=[info], object_mode="local")
+    run = er.Evaluation(args, protocol, {})
+    logs = {
+        "qa_score": "all 78.5\n",
+        "pope_score": "Accuracy: 0.87\nPrecision: 0.95\nRecall: 0.80\nF1 score: 0.85\nYes ratio: 0.4\n",
+        "amber_score": "CHAIR: 4.5\nCover: 52.1\nHal: 23.0\nCog: 2.5\n",
+        "object_score_local": "CHAIRs: 22.0\nCHAIRi: 7.1\nCHAIRs_refine: 15.3\n",
+    }
+    commands = {}
+
+    def stage(step, name, command, inputs, outputs, validate):
+        commands[name] = command
+        root, _ = run.paths_for(step, name)
+        (root / f"logs/{name}.log").write_text(logs.get(name, ""), encoding="utf-8")
+        if name == "mmhal_score":
+            er.dump(root / "reviews/mmhal.jsonl", ["Rating: 4"] * 95 + ["Rating: 2"])
+        run.state["stages"][f"{step:06d}/{name}"] = {"status": "completed"}
+        return True
+
+    monkeypatch.setattr(run, "stage", stage)
+    monkeypatch.setattr(run, "generate", lambda bench, checkpoint: stage(
+        checkpoint["step"], bench + "_generate", [], [], [], None))
+    monkeypatch.setattr(er, "answer_lengths", lambda *args: {"mean_words": 60})
+    monkeypatch.setattr(er, "register_retention_results", lambda *a, **kw: pytest.fail("Unexpected registration"))
+    assert run.run() == 0
+    assert len(commands) == 11 and "object_score_gpt" not in commands
+    assert {name for name, command in commands.items() if "--gpt-model" in command} == {"qa_review", "mmhal_score"}
+    assert "--use_gpt" not in commands["object_score_local"]
+    report = er.read(run.root / "results.json")
+    row, = report["checkpoints"]
+    assert report["object_mode"] == "local"
+    assert {key: row[key] for key in info} == info
+    assert len(row["metrics"]) == 11
+    assert row["metrics"]["mmhal_hallucination_rate"] == 1 / 96
+    assert row["metrics"]["object_hal_local_chairi"] == 7.1
+    assert set(row["response_lengths"]) == set(er.BENCHMARKS)
+
+
+def test_no_register_disables_legacy_registry(evaluation, monkeypatch):
+    evaluation.args.no_register = True
+    monkeypatch.setattr(evaluation, "generate", lambda *args: True)
+    monkeypatch.setattr(evaluation, "score", lambda *args: None)
+    monkeypatch.setattr(er, "register_retention_results", lambda *a, **kw: pytest.fail("Unexpected registration"))
+    for i in range(24):
+        evaluation.state["stages"][str(i)] = {"status": "completed"}
+    assert evaluation.run() == 0

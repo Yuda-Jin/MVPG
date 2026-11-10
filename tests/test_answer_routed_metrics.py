@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import pytest
 
 from mvpg_run.claim_feedback.metrics import TrainingMetrics
 
@@ -159,3 +160,28 @@ class AnswerRoutedMetricsTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_nll_protected_retention_logs_nll_and_raw_kl_separately(tmp_path):
+    row = retention(positive_objective="nll_protected_kl", positive_loss=.5,
+        positive_loss_after=.4, positive_reference_kl=.2, positive_reference_kl_after=.3,
+        weighted_reference_kl=.02, weighted_reference_kl_after=.03,
+        kl_gradient_norm=2., projected_kl_gradient_norm=1.,
+        kl_nll_dot_before=-1., kl_nll_dot_after=0., actual_positive_dot=-.001)
+    metrics = TrainingMetrics(tmp_path)
+    try:
+        metrics.record(row, record_index=0)
+        summary = metrics.summary()
+        assert summary["positive_nll_decreased"] == 1
+        assert summary["positive_reference_kl_increased"] == 1
+        assert summary["positive_objectives"]["retention"] == "nll_protected_kl"
+        assert summary["routing_diagnostics"]["retention"]["positive_nll_decreased"] == 1
+        log = json.loads((tmp_path / "train.log").read_text())["losses"]
+        assert log["positive_nll"] == .5 and log["reference_kl"] == .2
+        assert log["weighted_reference_kl"] == .02
+        before = metrics.summary()
+        with pytest.raises(ValueError, match="different retention"):
+            metrics.record(retention(), record_index=1)
+        assert metrics.summary() == before
+    finally:
+        metrics.close()

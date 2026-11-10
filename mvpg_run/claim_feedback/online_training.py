@@ -23,7 +23,7 @@ from .backends import response_tokens
 from .checkpointing import backend_signature, capture_rng_state, restore_rng_state
 from .data import align_claims, validate_record
 from .metrics import TrainingMetrics
-from .optimization import masked_objectives, response_step
+from .optimization import masked_objectives, response_step, retention_step
 from .training import TrainingTargetNotReached, provenance, seed_everything, write_json
 
 
@@ -139,7 +139,7 @@ def _save_checkpoint(backend, root, name, history_path, state, optimizer=None):
     return target
 
 
-def _batch_history_steps(rows, batch_size, image_count, *, split_routed=False):
+def _batch_history_steps(rows, batch_size, image_count, *, split_routed=False, per_sample_routed=False):
     """Validate the optimizer steps in each complete journaled rollout batch."""
     steps, cursor = 0, 0
     while cursor < len(rows):
@@ -148,7 +148,15 @@ def _batch_history_steps(rows, batch_size, image_count, *, split_routed=False):
                 or cursor % image_count + size > image_count):
             raise ValueError("Invalid or incomplete rollout batch in sealed history")
         batch = rows[cursor:cursor + size]
-        if split_routed:
+        if per_sample_routed:
+            successful = [row for row in batch if not row["skipped"]]
+            advanced = len(successful)
+            if (any(row.get("update_branch") not in {"correction", "retention"}
+                    or row.get("routed_optimizer_step") != steps + i
+                    for i, row in enumerate(successful, 1))
+                    or any("routed_optimizer_step" in row for row in batch if row["skipped"])):
+                raise ValueError("Per-sample optimizer substep history changed")
+        elif split_routed:
             corrections = [row for row in batch if not row["skipped"] and row["update_branch"] == "correction"]
             retention = [row for row in batch if not row["skipped"] and row["update_branch"] == "retention"]
             advanced = len(corrections) + bool(retention)
@@ -165,7 +173,8 @@ def _batch_history_steps(rows, batch_size, image_count, *, split_routed=False):
                     or row.get("rollout_batch_size") != size or row.get("optimizer_step") != steps
                     or row.get("actor_update") != steps - advanced
                     or row.get("optimizer_step_advanced") is not bool(advanced and last)
-                    or (split_routed and row.get("optimizer_step_advanced_count") != (advanced if last else 0))):
+                    or ((split_routed or per_sample_routed)
+                        and row.get("optimizer_step_advanced_count") != (advanced if last else 0))):
                 raise ValueError("Rollout batch optimizer history changed")
         cursor += size
     return steps
@@ -221,7 +230,9 @@ def _load_checkpoint(path, *, plan_hash, signature, records, seed, optimizer_set
     if updates != counts["updated"] or dict(reasons) != state.get("reasons", {}):
         raise ValueError("Online checkpoint reason/update totals changed")
     split_routed = signature.get("batch_update_schedule") == "split_routed"
-    if (batch_size > 1 and _batch_history_steps(rows, batch_size, len(records), split_routed=split_routed)
+    per_sample_routed = signature.get("batch_update_schedule") == "per_sample_routed"
+    if (batch_size > 1 and _batch_history_steps(rows, batch_size, len(records),
+            split_routed=split_routed, per_sample_routed=per_sample_routed)
             != counts["optimizer_steps"]):
         raise ValueError("Online checkpoint optimizer-step count differs from sealed batches")
     if signature.get("feedback_routing") == "split_nll_kl" and state.get("routing_counts") != _routing_counts(rows):
@@ -423,6 +434,10 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     step. The split schedule takes a protected step per correction response,
     then one separate step on the mean KL objective at the updated parameters.
     Image-level counts track participation; optimizer steps are counted separately.
+    The per_sample_routed schedule instead updates each valid answer in original
+    rollout order. Supported answers descend NLL plus reference KL after removing
+    the KL component opposing the current NLL gradient. The NLL term has weight
+    one; the retention coefficient still scales KL and the whole retention cap.
     """
     import torch
     if continue_from and resume not in (None, "auto"):
@@ -434,11 +449,13 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     if type(rollout_batch_size) is not int or rollout_batch_size < 1:
         raise ValueError("rollout_batch_size must be a positive integer")
     batched = rollout_batch_size > 1
-    if batch_update_schedule not in ("shared", "split_routed"):
-        raise ValueError("batch_update_schedule must be shared or split_routed")
+    if batch_update_schedule not in ("shared", "split_routed", "per_sample_routed"):
+        raise ValueError("batch_update_schedule must be shared, split_routed or per_sample_routed")
     split_routed = batch_update_schedule == "split_routed"
-    if split_routed and not batched:
-        raise ValueError("split_routed requires rollout_batch_size > 1")
+    per_sample_routed = batch_update_schedule == "per_sample_routed"
+    independent_updates = split_routed or per_sample_routed
+    if independent_updates and not batched:
+        raise ValueError(f"{batch_update_schedule} requires rollout_batch_size > 1")
     if batched:
         if feedback_routing != "split_nll_kl" or budget_unit != "attempts" or optimizer_name != "adamw":
             raise ValueError("Batched rollouts require routed feedback, an attempt budget and AdamW")
@@ -478,7 +495,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             type(checkpoint_every_attempts) is not int or checkpoint_every_attempts < 1):
         raise ValueError("checkpoint_every_attempts must be a positive integer or None")
     optimizer_settings = _optimizer_settings(optimizer_name, lr, optimizer_betas, optimizer_eps, weight_decay)
-    if split_routed:
+    if per_sample_routed:
+        optimizer_settings["update_policy"] = "per_sample_correction_or_nll_protected_kl_v1"
+    elif split_routed:
         optimizer_settings["update_policy"] = "separate_projected_correction_steps_then_guarded_mean_kl_step"
     elif batched:
         optimizer_settings["update_policy"] = "samplewise_modulation_mean_adamw_batch_actual_delta_cap"
@@ -516,6 +535,11 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         batch_update="sequential_protected_correction_then_mean_kl_adamw",
                         batch_audit="actual_correction_step_and_end_of_batch_nll",
                         batch_cap_policy="full_cap_for_each_correction_and_scaled_cap_for_separate_retention_step")
+    if per_sample_routed:
+        settings.update(batch_update_schedule=batch_update_schedule,
+                        batch_update="sequential_original_order_one_adamw_per_valid_response",
+                        batch_audit="individual_actual_step_and_end_of_batch_nll_and_kl",
+                        batch_cap_policy="full_cap_per_correction_scaled_cap_per_nll_protected_kl")
     if positive_objective == "reference_kl":
         settings.update(positive_objective=positive_objective,
                         positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
@@ -527,12 +551,19 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             retention_kl_coefficient=float(retention_kl_coefficient),
             retention_max_update_norm=max_update_norm * retention_kl_coefficient,
             retention_coefficient_policy=("multiply_KL_and_scale_retention_only_batch_delta_cap"
-                if batched and not split_routed else "multiply_KL_and_scale_actual_delta_cap"),
+                if batched and not independent_updates else "multiply_KL_and_scale_actual_delta_cap"),
             optimizer_state=("shared_original_optimizer_moments" if optimizer_settings is not None
                              else "manual_sgd_no_moments"),
             gate="nonempty_all_supported_positive_weight_no_rejected_or_unresolved_claims",
             retention_alignment="no_boundary_crossing_truncated_or_unresolved_claims",
         )
+        if per_sample_routed:
+            routing_settings.update(
+                retention_objective="supported_nll_plus_conflict_projected_reference_kl_v1",
+                retention_nll_coefficient=1.0,
+                retention_projection="remove_opposing_kl_component_against_current_supported_nll_gradient",
+                retention_actual_delta_guard="supported_nll_first_order_nonincrease",
+                retention_coefficient_policy="multiply_KL_only_and_scale_whole_retention_actual_delta_cap")
         settings.update(feedback_routing=feedback_routing, answer_routing=routing_settings,
                         retention_kl_coefficient=float(retention_kl_coefficient),
                         retention_max_update_norm=routing_settings["retention_max_update_norm"],
@@ -545,7 +576,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         signature.update(feedback_routing=feedback_routing, answer_routing=routing_settings)
     if batched:
         signature["rollout_batch_size"] = rollout_batch_size
-    if split_routed:
+    if independent_updates:
         signature["batch_update_schedule"] = batch_update_schedule
     plan = {"schema": protocol, "records_sha256": _digest(records),
             "image_count": len(records), "settings": settings, "signature": signature,
@@ -687,6 +718,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     if split_routed:
         manifest.update(batch_update_schedule=batch_update_schedule,
                         optimizer_state="sealed AdamW moments; protected correction steps and separate capped KL step")
+    if per_sample_routed:
+        manifest.update(batch_update_schedule=batch_update_schedule,
+                        optimizer_state="sealed AdamW moments; individually guarded correction and NLL-protected KL steps")
     if positive_objective == "reference_kl":
         manifest.update(positive_objective=positive_objective,
                         positive_reference_kl=dict(REFERENCE_KL_SETTINGS))
@@ -756,7 +790,25 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             return masked_objectives(nll, units, positive_token_loss=token_kl)
         return masked_objectives(backend.token_nll(record, ids, image_root=image_root), units)
 
+    def retention_objectives(record, ids, units):
+        nll, token_kl = backend.token_nll_and_reference_kl(record, ids, image_root=image_root)
+        positive_nll, negative_nll, stats = masked_objectives(nll, units)
+        positive_kl, _, _ = masked_objectives(nll, units, positive_token_loss=token_kl)
+        if negative_nll is not None:
+            raise ValueError("A retention answer cannot contain aligned negative tokens")
+        return positive_nll, positive_kl, stats
+
     def apply_update(row, feedback, ids, units, branch, *, proposal_only=False):
+        if per_sample_routed and branch == "retention":
+            pos, kl, stats = retention_objectives(feedback, ids, units)
+            row["objectives"] = stats
+            cap = max_update_norm * retention_kl_coefficient
+            row["effective_max_update_norm"] = cap
+            row.update(retention_step(backend.model, pos, kl, optimizer=optimizer, lr=lr,
+                kl_coefficient=retention_kl_coefficient, max_update_norm=cap))
+            del pos, kl
+            audit_update(row, feedback, ids, units, branch)
+            return
         pos, neg, stats = objectives(feedback, ids, units, branch)
         row["objectives"] = stats
         coefficient = retention_kl_coefficient if branch == "retention" else 1.0
@@ -783,6 +835,15 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
 
     def audit_update(row, feedback, ids, units, branch, *, suffix="after"):
         if audit_loss_change and not row["skipped"]:
+            if per_sample_routed and branch == "retention":
+                with torch.enable_grad():
+                    p_after, kl_after, _ = retention_objectives(feedback, ids, units)
+                row["positive_loss_" + suffix] = float(p_after.detach())
+                row["positive_reference_kl_" + suffix] = float(kl_after.detach())
+                row["weighted_reference_kl_" + suffix] = retention_kl_coefficient * float(kl_after.detach())
+                row["negative_loss_" + suffix] = None
+                row["audit_forward_mode"] = "grad_enabled_before_and_after"
+                return
             coefficient = retention_kl_coefficient if branch == "retention" else 1.0
             with (torch.enable_grad() if optimizer is not None else torch.no_grad()):
                 p_after, n_after, _ = objectives(feedback, ids, units, branch)
@@ -852,6 +913,25 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         row[label + "_loss_after_batch"] = row[label + "_loss_after"]
                 else:
                     audit_update(row, feedback, ids, units, "correction", suffix="after_batch")
+        return step - actor_step
+
+    def apply_per_sample_batch(ready, actor_step):
+        step = actor_step
+        for row, feedback, ids, units in ready:
+            apply_update(row, feedback, ids, units, row["update_branch"])
+            if not row["skipped"]:
+                step += 1
+                row["routed_optimizer_step"] = step
+        if audit_loss_change:
+            for row, feedback, ids, units in ready:
+                if row["skipped"]:
+                    continue
+                if row["routed_optimizer_step"] == step:
+                    for key in ("positive_loss", "negative_loss", "positive_reference_kl", "weighted_reference_kl"):
+                        if key + "_after" in row:
+                            row[key + "_after_batch"] = row[key + "_after"]
+                else:
+                    audit_update(row, feedback, ids, units, row["update_branch"], suffix="after_batch")
         return step - actor_step
 
     cached_epoch, order = None, None
@@ -944,6 +1024,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                                                       else ("skip", "feedback_failed"))
                         row.update(feedback_routing=feedback_routing, update_branch=update_branch,
                                    positive_objective="reference_kl" if update_branch == "retention" else "nll")
+                        if per_sample_routed and update_branch == "retention":
+                            row["positive_objective"] = "nll_protected_kl"
                     if budget_unit == "attempts":
                         feedback_status = ("feedback_failed" if feedback_error is not None else
                             "no_verifiable_claims" if not feedback["claims"] else
@@ -976,14 +1058,17 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                                 row.update(skipped=True, reason="no_aligned_negative_tokens")
                             else:
                                 entry = (row, feedback, ids, units)
-                                if split_routed:
+                                if independent_updates:
                                     ready.append(entry)
                                 elif batched:
                                     ready.append((*entry, apply_update(*entry, update_branch, proposal_only=True)))
                                 else:
                                     apply_update(*entry, update_branch)
                     rows.append(row)
-                if split_routed:
+                if per_sample_routed:
+                    step_advanced = apply_per_sample_batch(ready, actor_step)
+                    counts["optimizer_steps"] += step_advanced
+                elif split_routed:
                     step_advanced = apply_split_routed_batch(ready, actor_step)
                     counts["optimizer_steps"] += step_advanced
                 elif batched:
@@ -1001,7 +1086,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         row.update(rollout_batch_first_attempt=first, rollout_batch_size=size,
                                    optimizer_step=counts["optimizer_steps"],
                                    optimizer_step_advanced=bool(step_advanced and j == size - 1))
-                    if split_routed:
+                    if independent_updates:
                         row["optimizer_step_advanced_count"] = step_advanced if j == size - 1 else 0
                     if routed:
                         _record_routing(routing_counts, row)

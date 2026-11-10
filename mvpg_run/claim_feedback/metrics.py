@@ -37,6 +37,7 @@ class TrainingMetrics:
         self.positive_down = self.positive_up = 0
         self.negative_up = self.negative_down = 0
         self.positive_objective = None
+        self.retention_objective = None
         self.feedback_routing = None
         self.reference_kl_down = self.reference_kl_up = 0
         self.routing_counts = Counter(correction_attempts=0, correction_updates=0,
@@ -65,7 +66,7 @@ class TrainingMetrics:
 
     def record(self, row, *, record_index):
         objective = row.get("positive_objective", "nll")
-        if objective not in ("nll", "reference_kl"):
+        if objective not in ("nll", "reference_kl", "nll_protected_kl"):
             raise ValueError("Unknown positive objective in training metrics")
         routing = row.get("feedback_routing", "legacy")
         if routing not in ("legacy", "split_nll_kl"):
@@ -74,8 +75,14 @@ class TrainingMetrics:
             raise ValueError("Cannot mix legacy and routed histories in one metrics run")
         if routing == "legacy" and self.positive_objective is not None and objective != self.positive_objective:
             raise ValueError("Cannot mix NLL and reference-KL histories in one metrics run")
+        if objective == "nll_protected_kl" and (routing != "split_nll_kl" or row.get("update_branch") != "retention"):
+            raise ValueError("NLL-protected KL requires the retention route")
         if routing == "split_nll_kl":
             self._validate_routed(row, objective)
+            if row["update_branch"] == "retention":
+                if self.retention_objective is not None and objective != self.retention_objective:
+                    raise ValueError("Cannot mix different retention objectives in one metrics run")
+                self.retention_objective = objective
         self.feedback_routing = routing
         if routing == "legacy":
             self.positive_objective = objective
@@ -97,7 +104,8 @@ class TrainingMetrics:
             self.branches[row["branch"]] += 1
             self.conflicts += bool(row.get("conflict"))
             self.projections += bool(row.get("projection_applied"))
-            prefixes = (("positive", "negative") if routing == "legacy" or row["update_branch"] == "correction" else ())
+            prefixes = (("positive", "negative") if routing == "legacy" or row["update_branch"] == "correction"
+                        else ("positive",) if objective == "nll_protected_kl" else ())
             for prefix in prefixes:
                 before, after = row.get(prefix + "_loss"), row.get(prefix + "_loss_after")
                 if before is not None and after is not None:
@@ -121,8 +129,8 @@ class TrainingMetrics:
         if branch == "skip" and not row["skipped"]:
             raise ValueError("The skip route cannot contain a parameter update")
         if not row["skipped"]:
-            expected = "nll" if branch == "correction" else "reference_kl"
-            if objective != expected:
+            expected = ("nll",) if branch == "correction" else ("reference_kl", "nll_protected_kl")
+            if objective not in expected:
                 raise ValueError("Update branch and positive objective disagree")
             norm = row.get("actual_update_norm")
             if (isinstance(norm, bool) or not isinstance(norm, (int, float))
@@ -139,6 +147,10 @@ class TrainingMetrics:
                 if after is not None and (isinstance(after, bool)
                         or not isinstance(after, (int, float)) or not math.isfinite(after)):
                     raise ValueError("Invalid raw retention KL after update")
+                if objective == "nll_protected_kl":
+                    nll = row.get("positive_loss")
+                    if isinstance(nll, bool) or not isinstance(nll, (int, float)) or not math.isfinite(nll):
+                        raise ValueError("NLL-protected KL requires finite supported-token NLL")
         if branch in ("correction", "retention"):
             for key in ("positive_gradient_norm", "negative_gradient_norm"):
                 value = row.get(key)
@@ -190,6 +202,13 @@ class TrainingMetrics:
                 self.reference_kl_up += after > before
                 totals["positive_reference_kl_decreased"] += after < before
                 totals["positive_reference_kl_increased"] += after > before
+            if row.get("positive_objective") == "nll_protected_kl":
+                for key in ("positive_nll_decreased", "positive_nll_increased"):
+                    totals.setdefault(key, 0)
+                before, after = row.get("positive_loss"), row.get("positive_loss_after")
+                if before is not None and after is not None:
+                    totals["positive_nll_decreased"] += after < before
+                    totals["positive_nll_increased"] += after > before
         else:
             for polarity in ("positive", "negative"):
                 before, after = row.get(polarity + "_loss"), row.get(polarity + "_loss_after")
@@ -206,13 +225,15 @@ class TrainingMetrics:
                 "note": "Training diagnostics only; NLL or feedback counts are not benchmark accuracy"}
         if self.feedback_routing == "split_nll_kl":
             result["feedback_routing"] = "split_nll_kl"
-            result["positive_objectives"] = {"correction": "nll", "retention": "reference_kl"}
+            result["positive_objectives"] = {"correction": "nll", "retention": self.retention_objective or "reference_kl"}
             result["routing_counts"] = dict(self.routing_counts)
             result["routing_diagnostics"] = {branch: dict(values)
                 for branch, values in self.routing_diagnostics.items()}
             result["positive_reference_kl_decreased"] = self.reference_kl_down
             result["positive_reference_kl_increased"] = self.reference_kl_up
             result["note"] = "Training diagnostics only; correction losses are NLL, retention trends use raw reference KL rather than its weighted optimizer loss; token counts are cumulative exposures, not unique tokens or benchmark accuracy"
+            if self.retention_objective == "nll_protected_kl":
+                result["note"] = "Training diagnostics only; retention tracks supported NLL and raw reference KL separately; positive gradient norms refer to NLL; token counts are cumulative exposures"
         elif self.positive_objective == "reference_kl":
             result["positive_objective"] = "reference_kl"
             result["positive_reference_kl_decreased"] = result.pop("positive_nll_decreased")

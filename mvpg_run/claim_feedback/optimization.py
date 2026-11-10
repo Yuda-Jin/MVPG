@@ -585,6 +585,68 @@ def response_step(model_or_parameters, positive_loss, negative_loss, *,
     return stats
 
 
+def retention_step(model_or_parameters, positive_loss, reference_kl, *, optimizer, lr,
+                   kl_coefficient, max_update_norm, protection_tolerance=1e-12):
+    """Descend supported-token NLL plus KL projected to respect that NLL.
+
+    Only the conflicting component of KL is removed. NLL keeps coefficient one.
+    AdamW's actual displacement is also guarded against increasing NLL to first
+    order. KL need not decrease, and this is not a finite-step NLL guarantee.
+    """
+    lr = _number("lr", lr, strict=True)
+    kl_coefficient = _number("kl_coefficient", kl_coefficient, strict=True)
+    max_update_norm = _number("max_update_norm", max_update_norm, strict=True)
+    protection_tolerance = _number("protection_tolerance", protection_tolerance)
+    _validate_loss(positive_loss, "positive_loss")
+    _validate_loss(reference_kl, "reference_kl")
+    if positive_loss is None or reference_kl is None:
+        raise ValueError("Retention modulation requires supported-token NLL and reference KL")
+    params = _parameters(model_or_parameters)
+    if not params:
+        raise ValueError("Retention modulation requires trainable parameters")
+    g_nll = _gradient(positive_loss, params, retain_graph=True)
+    g_kl = _gradient(reference_kl, params, retain_graph=False)
+    if not _finite(g_nll) or not _finite(g_kl):
+        raise ValueError("Nonfinite retention gradient; no parameters were changed")
+    dot = _dot(g_nll, g_kl)
+    norm_sq = _dot(g_nll, g_nll)
+    stats = dict(mode="nll_protected_kl", branch="positive_only", skipped=True,
+        reason=None, positive_loss=float(positive_loss.detach()), negative_loss=None,
+        positive_reference_kl=float(reference_kl.detach()),
+        weighted_reference_kl=kl_coefficient * float(reference_kl.detach()),
+        retention_kl_coefficient=kl_coefficient, positive_gradient_norm=math.sqrt(norm_sq),
+        negative_gradient_norm=0.0, kl_gradient_norm=_norm(g_kl),
+        kl_nll_dot_before=dot, kl_nll_dot_after=dot, kl_projection_applied=False,
+        conflict=dot < 0, projection_applied=False, protection_active=norm_sq > protection_tolerance,
+        direction_norm=0.0, actual_update_norm=0.0, positive_dot=None,
+        actual_positive_dot=None, positive_guard_satisfied=None,
+        actual_correction_dot=None, actual_correction_sign_ok=None,
+        actual_correction_above_tolerance=None, norm_scale=0.0, rounding_backoffs=0)
+    if dot < 0:
+        if norm_sq <= protection_tolerance:
+            stats["reason"] = "near_zero_protection"
+            return stats
+        g_kl = [value - (dot / norm_sq) * guard for value, guard in zip(g_kl, g_nll)]
+        stats.update(kl_projection_applied=True, projection_applied=True,
+                     kl_nll_dot_after=_dot(g_nll, g_kl))
+    stats["projected_kl_gradient_norm"] = _norm(g_kl)
+    direction = [-nll - kl_coefficient * kl for nll, kl in zip(g_nll, g_kl)]
+    if not _finite(direction):
+        raise ValueError("Nonfinite retention direction; no parameters were changed")
+    stats["direction_norm"] = _norm(direction)
+    stats["positive_dot"] = _dot(g_nll, direction)
+    if not stats["direction_norm"]:
+        stats["reason"] = "zero_direction"
+        return stats
+    if stats["positive_dot"] > 0:
+        stats["reason"] = "positive_direction_guard"
+        return stats
+    return _adamw_candidate(params, optimizer, direction, g_nll, None, stats,
+        lr=lr, max_update_norm=max_update_norm, protected_mode=True,
+        use_positive=True, use_negative=False, protection_tolerance=protection_tolerance,
+        correction_tolerance=0.0)
+
+
 def commit_response_batch(model_or_parameters, proposals, *, optimizer, lr, max_update_norm,
                           protect_mean_positive=False):
     """Mean valid response-local directions and commit one bounded AdamW step.

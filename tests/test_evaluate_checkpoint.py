@@ -311,6 +311,81 @@ def test_stateful_online_checkpoint_is_evaluable(tmp_path):
     assert ec.checkpoint_info(checkpoint)["step"] == 2
 
 
+def batched_online_snapshot(tmp_path, schedule="split_routed"):
+    checkpoint, state = optimizer_online_snapshot(tmp_path)
+    state["signature"]["rollout_batch_size"] = 4
+    split_routed = schedule == "split_routed"
+    per_sample_routed = schedule == "per_sample_routed"
+    if split_routed or per_sample_routed:
+        state["signature"]["batch_update_schedule"] = schedule
+    optimizer_steps = {"shared": 1, "split_routed": 2, "per_sample_routed": 3}[schedule]
+    state["counts"] = {"attempted": 4, "updated": 3, "skipped": 1, "optimizer_steps": optimizer_steps}
+    rows = []
+    for index, (branch, updated) in enumerate(zip(("retention", "correction", "skip", "retention"), (1, 2, 2, 3))):
+        row = dict(attempt=index + 1, global_step=updated, skipped=branch == "skip",
+                   rollout_batch_first_attempt=1, rollout_batch_size=4, actor_update=0,
+                   optimizer_step=optimizer_steps, optimizer_step_advanced=index == 3,
+                   update_branch=branch)
+        if split_routed or per_sample_routed:
+            row["optimizer_step_advanced_count"] = optimizer_steps if index == 3 else 0
+            if branch != "skip":
+                row["routed_optimizer_step"] = updated if per_sample_routed else (1 if branch == "correction" else 2)
+        rows.append(row)
+    jsonl(checkpoint / "history.jsonl", rows)
+    state["files"]["history.jsonl"] = ec.sha(checkpoint / "history.jsonl")
+    plan = dict(schema=state["schema"], signature=state["signature"], image_count=4)
+    dump(checkpoint.parent / "plan.json", plan)
+    state["plan_sha256"] = hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False,
+                                                  allow_nan=False).encode("utf-8")).hexdigest()
+    dump(checkpoint / "online_state.json", state)
+    return checkpoint, state, rows
+
+
+@pytest.mark.parametrize("schedule,optimizer_steps", [("split_routed", 2), ("shared", 1), ("per_sample_routed", 3)])
+def test_batched_online_checkpoint_preserves_separate_counts(tmp_path, schedule, optimizer_steps):
+    checkpoint, _, _ = batched_online_snapshot(tmp_path, schedule)
+    info = ec.checkpoint_info(checkpoint)
+    assert (info["step"], info["attempted"], info["optimizer_steps"]) == (3, 4, optimizer_steps)
+
+
+def test_batched_online_checkpoint_rejects_resealed_history_with_wrong_substep(tmp_path):
+    checkpoint, state, rows = batched_online_snapshot(tmp_path)
+    rows[1]["routed_optimizer_step"] = 2
+    jsonl(checkpoint / "history.jsonl", rows)
+    state["files"]["history.jsonl"] = ec.sha(checkpoint / "history.jsonl")
+    dump(checkpoint / "online_state.json", state)
+    with pytest.raises(ValueError, match="substep history changed"):
+        ec.checkpoint_info(checkpoint)
+
+
+def test_batched_online_checkpoint_rejects_wrong_optimizer_count(tmp_path):
+    checkpoint, state, _ = batched_online_snapshot(tmp_path)
+    state["counts"]["optimizer_steps"] = 3
+    dump(checkpoint / "online_state.json", state)
+    with pytest.raises(ValueError, match="optimizer-step count"):
+        ec.checkpoint_info(checkpoint)
+
+
+def test_per_sample_checkpoint_rejects_resealed_merged_retention_step(tmp_path):
+    checkpoint, state, rows = batched_online_snapshot(tmp_path, "per_sample_routed")
+    rows[-1]["routed_optimizer_step"] = rows[0]["routed_optimizer_step"]
+    jsonl(checkpoint / "history.jsonl", rows)
+    state["files"]["history.jsonl"] = ec.sha(checkpoint / "history.jsonl")
+    dump(checkpoint / "online_state.json", state)
+    with pytest.raises(ValueError, match="substep history changed"):
+        ec.checkpoint_info(checkpoint)
+
+
+def test_batched_online_checkpoint_rejects_changed_parent_plan(tmp_path):
+    checkpoint, _, _ = batched_online_snapshot(tmp_path)
+    plan_path = checkpoint.parent / "plan.json"
+    plan = ec.read(plan_path)
+    plan["image_count"] += 1
+    dump(plan_path, plan)
+    with pytest.raises(ValueError, match="sealed training plan"):
+        ec.checkpoint_info(checkpoint)
+
+
 @pytest.mark.parametrize("damage", ["unsealed", "changed", "missing"])
 def test_stateful_online_checkpoint_requires_sealed_optimizer_state(tmp_path, damage):
     checkpoint, state = optimizer_online_snapshot(tmp_path)

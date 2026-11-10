@@ -35,8 +35,8 @@ def build_parser():
     parser.add_argument("--top-p", type=float, default=0.9)
     parser.add_argument("--rollout-batch-size", type=int, default=1,
                         help="Images generated from the same actor snapshot before optimization")
-    parser.add_argument("--batch-update-schedule", choices=("shared", "split_routed"), default="shared",
-                        help="Use one shared AdamW step, or protected correction steps followed by a separate mean KL step")
+    parser.add_argument("--batch-update-schedule", choices=("shared", "split_routed", "per_sample_routed"), default="shared",
+                        help="Shared step, separate corrections plus mean KL, or individual corrections and NLL-protected KL")
     parser.add_argument("--decomposition-batch-size", type=int, default=1,
                         help="Answers per DeepSeek request, with separate requests overlapped within the rollout batch")
     parser.add_argument("--verifier-batch-size", type=int, default=1,
@@ -152,8 +152,8 @@ def main(argv=None):
         parser.error("batch sizes must be positive")
     if args.decomposition_batch_size > args.rollout_batch_size:
         parser.error("decomposition batch size cannot exceed the rollout batch size")
-    if args.batch_update_schedule == "split_routed" and args.rollout_batch_size < 2:
-        parser.error("split_routed requires a rollout batch size of at least two")
+    if args.batch_update_schedule in ("split_routed", "per_sample_routed") and args.rollout_batch_size < 2:
+        parser.error(f"{args.batch_update_schedule} requires a rollout batch size of at least two")
     import fcntl
     lock_path = Path(args.output_dir).resolve().parent / (Path(args.output_dir).name + ".training.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -189,7 +189,7 @@ def main(argv=None):
         configuration.update(rollout_batch_size=args.rollout_batch_size,
                              decomposition_batch_size=args.decomposition_batch_size,
                              verifier_batch_size=args.verifier_batch_size)
-    if args.batch_update_schedule == "split_routed":
+    if args.batch_update_schedule in ("split_routed", "per_sample_routed"):
         configuration["batch_update_schedule"] = args.batch_update_schedule
     source_files = [Path(__file__), *[REPO / "mvpg_run/claim_feedback" / name for name in (
         "online_training.py", "faithscore_runtime.py", "faithscore_feedback.py",

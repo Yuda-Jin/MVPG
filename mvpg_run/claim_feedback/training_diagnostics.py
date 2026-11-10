@@ -9,7 +9,9 @@ FIELDS = {
                    "positive_nll_delta", "negative_nll_delta", "positive_gradient_norm",
                    "negative_gradient_norm", "actual_update_norm"),
     "retention": ("reference_kl", "reference_kl_after", "reference_kl_delta", "weighted_reference_kl",
-                  "weighted_reference_kl_after", "positive_gradient_norm", "actual_update_norm"),
+                  "weighted_reference_kl_after", "positive_gradient_norm", "actual_update_norm",
+                  "positive_nll", "positive_nll_after", "positive_nll_delta", "kl_gradient_norm",
+                  "projected_kl_gradient_norm", "kl_nll_dot_before", "kl_nll_dot_after", "actual_positive_dot"),
 }
 
 
@@ -32,6 +34,16 @@ def named_training_scalars(row):
         elif row.get("positive_reference_kl") is None:
             pairs["reference_kl"] = "positive_loss"
             pairs["reference_kl_after"] = "positive_loss_after"
+    elif objective == "nll_protected_kl":
+        pairs.update(positive_nll="positive_loss", positive_nll_after="positive_loss_after",
+                     reference_kl="positive_reference_kl", reference_kl_after="positive_reference_kl_after",
+                     weighted_reference_kl="weighted_reference_kl",
+                     weighted_reference_kl_after="weighted_reference_kl_after")
+        for name in ("kl_gradient_norm", "projected_kl_gradient_norm", "kl_nll_dot_before", "kl_nll_dot_after",
+                     "actual_positive_dot"):
+            pairs[name] = name
+        pairs.update(positive_nll_after_batch="positive_loss_after_batch",
+                     reference_kl_after_batch="positive_reference_kl_after_batch")
     pairs.update(negative_nll="negative_loss", negative_nll_after="negative_loss_after")
     if row.get("update_branch") == "correction":
         for polarity in ("positive", "negative"):

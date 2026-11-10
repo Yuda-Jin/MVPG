@@ -42,6 +42,10 @@ METRICS = (
     ("object_hal_gpt_chairs", "ObjectHal judge CHAIRs (%) ↓", 1),
     ("object_hal_gpt_chairi", "ObjectHal judge CHAIRi (%) ↓", 1),
 )
+LOCAL_METRICS = tuple(metric for metric in METRICS if metric[0] not in {
+    "pope_adv_recall", "pope_adv_f1", "pope_adv_yes_ratio",
+    "object_hal_gpt_chairs", "object_hal_gpt_chairi",
+})
 
 
 def dump(path, value):
@@ -96,6 +100,11 @@ def make_protocol(args, env):
         "llava/qa90_gpt4_answer.jsonl", "table/caps_boxes_coco2014_val_80.jsonl", "table/rule.json",
         "AMBER_data/annotations.json", "AMBER_data/relation.json", "AMBER_data/safe_words.txt",
         "AMBER_data/metrics.txt")]
+    local_objects = getattr(args, "object_mode", "both") == "local"
+    if local_objects:
+        data_files += [base / "object_hal/synonyms_refine.txt"]
+        data_files += [args.data_root / "coco/annotations" / name for name in (
+            "captions_train2014.json", "captions_val2014.json", "instances_train2014.json", "instances_val2014.json")]
     code = list(base.glob("*.py")) + [Path(__file__), REPO / "run/evaluate_checkpoint.py",
         REPO / "run/summarize_eval_results.py", REPO / "mvpg_run/eval_batch.py",
         REPO / "mvpg_run/llava_inference.py"]
@@ -112,6 +121,8 @@ def make_protocol(args, env):
             "implementation_sha256": {str(path.resolve()): sha(path) for path in code}}
     if getattr(args, "single_checkpoint", False):
         protocol["evaluation_mode"] = "single_checkpoint_without_fresh_baseline"
+    if local_objects:
+        protocol["object_mode"] = "local"
     return protocol
 
 
@@ -213,6 +224,11 @@ def external_generation_valid(receipt, info, source, batch_size):
 class Evaluation:
     def __init__(self, args, protocol, env):
         self.args, self.protocol, self.env = args, protocol, env
+        self.local_objects = protocol.get("object_mode") == "local"
+        self.object_modes = ("local",) if self.local_objects else ("local", "gpt")
+        self.score_names = ("qa_score", "mmhal_score", "pope_score", "amber_score",
+                            *("object_score_" + mode for mode in self.object_modes))
+        self.report_metrics = LOCAL_METRICS if self.local_objects else METRICS
         self.root = args.output_dir
         self.details = self.root / "details"
         self.paths = sources(args.data_root)
@@ -336,7 +352,7 @@ class Evaluation:
             keys = ["amber_" + key for key in ("chair", "cover", "hal", "cog")]
             name, inputs, outputs = "amber_score", [answer], []
         else:
-            for mode in ("local", "gpt"):
+            for mode in self.object_modes:
                 object_review = root / f"reviews/object_{mode}.json"
                 name = "object_score_" + mode
                 log = root / f"logs/{name}.log"
@@ -359,7 +375,7 @@ class Evaluation:
         for info in self.protocol["checkpoints"]:
             step = info["step"]
             metrics, lengths = {}, {}
-            for name in ("qa_score", "mmhal_score", "pope_score", "amber_score", "object_score_local", "object_score_gpt"):
+            for name in self.score_names:
                 record = self.state["stages"].get(f"{step:06d}/{name}", {})
                 if record.get("status") == "completed":
                     parsed = parse_log(self.details / f"step-{step:06d}/logs/{name}.log")
@@ -372,7 +388,11 @@ class Evaluation:
             for bench in BENCHMARKS:
                 if self.state["stages"].get(f"{step:06d}/{bench}_generate", {}).get("status") == "completed":
                     lengths[bench] = answer_lengths(bench, self.details / f"step-{step:06d}/answers/{bench}.jsonl")
-            rows.append({"step": step, "checkpoint": info["checkpoint"], "metrics": metrics, "response_lengths": lengths})
+            if self.local_objects:
+                metrics = {key: metrics[key] for key, _, _ in self.report_metrics if key in metrics}
+            row = {"step": step, "checkpoint": info["checkpoint"], "metrics": metrics, "response_lengths": lengths}
+            row.update({key: info[key] for key in ("attempted", "optimizer_steps") if key in info})
+            rows.append(row)
         has_baseline = any(row["step"] == 0 for row in rows)
         baseline = next((row["metrics"] for row in rows if row["step"] == 0), {})
         for row in rows:
@@ -383,6 +403,8 @@ class Evaluation:
                       "DeepSeek judge scores are diagnostic and are not directly comparable to paper GPT judge scores.",
                       "Training pseudo-label rates are not benchmark hallucination rates.",
                       "A monotonic increase requires the same metric to worsen across the checkpoint sequence."]}
+        if self.local_objects:
+            report["object_mode"] = "local"
         if not has_baseline:
             report["baseline_comparison"] = "unavailable_without_fresh_step0_evaluation"
             report["limitations"].append("Only the selected checkpoint is evaluated; no fresh step 0 baseline or baseline deltas are reported.")
@@ -392,7 +414,7 @@ class Evaluation:
                 "QA90 (90), MMHal (96), POPE adversarial (3000), AMBER generative (1004), ObjectHal (300).",
                 "", "| Metric | " + " | ".join(f"Step {step}" for step in steps) + " |",
                 "| --- | " + " | ".join("---:" for _ in steps) + " |"]
-        for key, title, scale in METRICS:
+        for key, title, scale in self.report_metrics:
             cells = []
             for row in rows:
                 value = row["metrics"].get(key)
@@ -426,11 +448,16 @@ class Evaluation:
                     ready.append(info)
             for info in ready:
                 self.score(bench, info)
-        expected = len(self.protocol["checkpoints"]) * 12  # 5 generation + 7 scoring/review stages
-        completed = sum(record["status"] == "completed" for record in self.state["stages"].values())
-        self.state["status"] = "completed" if completed == expected else "incomplete"
+        completed = {name for name, record in self.state["stages"].items() if record["status"] == "completed"}
+        if self.local_objects:
+            names = (*[bench + "_generate" for bench in BENCHMARKS], "qa_review", *self.score_names)
+            expected = {f"{info['step']:06d}/{name}" for info in self.protocol["checkpoints"] for name in names}
+            finished = completed == expected == self.state["stages"].keys()
+        else:
+            finished = len(completed) == len(self.protocol["checkpoints"]) * 12
+        self.state["status"] = "completed" if finished else "incomplete"
         self.save()
-        if self.state["status"] == "completed":
+        if self.state["status"] == "completed" and not self.local_objects and not getattr(self.args, "no_register", False):
             registered = register_retention_results(self.root / "results.json",
                 output_dir=REPO / "output/evaluations/comparison")
             print(f"Registered {len(registered)} complete checkpoint results", flush=True)
@@ -451,6 +478,10 @@ def parse_args(argv=None):
     parser.add_argument("--single-checkpoint", action="store_true",
                         help="Evaluate exactly one selected checkpoint without a fresh step 0 baseline")
     parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--object-mode", choices=("both", "local"), default="both",
+                        help="Use only lexical ObjectHal scoring and publish the 11 primary metrics")
+    parser.add_argument("--no-register", action="store_true",
+                        help="Write the evaluation results without updating the legacy comparison registry")
     args = parser.parse_args(argv)
     if args.checkpoint is not None:
         if not args.single_checkpoint or args.steps is not None or args.batch_size < 1:

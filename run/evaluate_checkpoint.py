@@ -90,8 +90,18 @@ def online_checkpoint_state(checkpoint, weights):
         require(isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected)
                 and sha(item) == expected,
                 f"Online checkpoint sealed file hash differs: {name}")
+    signature = state.get("signature")
+    require(isinstance(signature, dict) and isinstance(signature.get("model_name"), str)
+            and signature["model_name"].strip(), "Online checkpoint lacks the recorded base-model identity")
+    batch_size = signature.get("rollout_batch_size", 1)
+    require(type(batch_size) is int and batch_size >= 1, "Invalid online checkpoint rollout batch size")
+    count_keys = {"attempted", "updated", "skipped"}
+    if batch_size > 1:
+        require(state["schema"] == "current_policy_faithscore_claim_optimizer_v2",
+                "Batched online checkpoint requires a sealed optimizer state")
+        count_keys.add("optimizer_steps")
     counts = state.get("counts")
-    require(isinstance(counts, dict) and set(counts) == {"attempted", "updated", "skipped"}
+    require(isinstance(counts, dict) and set(counts) == count_keys
             and all(type(value) is int and value >= 0 for value in counts.values()),
             "Invalid online checkpoint counts")
     require(counts["attempted"] == counts["updated"] + counts["skipped"],
@@ -107,9 +117,27 @@ def online_checkpoint_state(checkpoint, weights):
         require(type(row.get("global_step")) is int and row["global_step"] == updates,
                 "Online checkpoint history successful-update count differs")
     require(updates == counts["updated"], "Online checkpoint successful-update total differs")
-    signature = state.get("signature")
-    require(isinstance(signature, dict) and isinstance(signature.get("model_name"), str)
-            and signature["model_name"].strip(), "Online checkpoint lacks the recorded base-model identity")
+    if batch_size > 1:
+        if str(REPO) not in sys.path:
+            sys.path.insert(0, str(REPO))
+        from mvpg_run.claim_feedback.online_training import _batch_history_steps, _digest
+
+        plan = read(checkpoint.parent / "plan.json")
+        require(isinstance(plan, dict) and plan.get("signature") == signature
+                and plan.get("schema") == state["schema"] and _digest(plan) == state.get("plan_sha256"),
+                "Batched checkpoint does not match its sealed training plan")
+        image_count = plan.get("image_count")
+        require(type(image_count) is int and image_count > 0, "Invalid batched training plan image count")
+        schedule = signature.get("batch_update_schedule", "shared")
+        require(schedule in {"shared", "split_routed", "per_sample_routed"},
+                "Unsupported batched checkpoint update schedule")
+        if schedule in {"split_routed", "per_sample_routed"}:
+            require(all(row["skipped"] or row.get("update_branch") in {"correction", "retention"}
+                        for row in history), "Batched checkpoint history has invalid routed update branches")
+        steps = _batch_history_steps(history, batch_size, image_count,
+                                     split_routed=schedule == "split_routed",
+                                     per_sample_routed=schedule == "per_sample_routed")
+        require(steps == counts["optimizer_steps"], "Batched checkpoint optimizer-step count differs from sealed history")
     return state
 
 
@@ -142,10 +170,13 @@ def checkpoint_info(path, model_base=None):
     require(base, "Cannot infer the base model; provide --model-base")
     step = (state.get("counts") or {}).get("updated")
     require(step is None or (isinstance(step, int) and not isinstance(step, bool) and step >= 0), "Invalid actual checkpoint update count")
-    return {"checkpoint": str(checkpoint), "model_base": str(Path(base).expanduser().resolve()),
+    info = {"checkpoint": str(checkpoint), "model_base": str(Path(base).expanduser().resolve()),
             "step": step, "adapter_sha256": {"adapter_config.json": sha(checkpoint / "adapter_config.json"),
                                                weights.name: sha(weights)},
             "training_manifest": str(state_path) if state_path else None}
+    if online_path.is_file() and "optimizer_steps" in state["counts"]:
+        info.update(attempted=state["counts"]["attempted"], optimizer_steps=state["counts"]["optimizer_steps"])
+    return info
 
 
 def env_settings(env_file):

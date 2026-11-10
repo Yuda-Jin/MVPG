@@ -109,6 +109,7 @@ def test_split_routed_schedule_is_opt_in():
     parser = build_parser()
     assert parser.parse_args(required).batch_update_schedule == "shared"
     assert parser.parse_args(required + ["--batch-update-schedule", "split_routed"]).batch_update_schedule == "split_routed"
+    assert parser.parse_args(required + ["--batch-update-schedule", "per_sample_routed"]).batch_update_schedule == "per_sample_routed"
 
 
 @pytest.mark.parametrize("positive_only_ids", [{"0", "3"}, {"0", "2", "3"}])
@@ -203,3 +204,76 @@ def test_split_routed_resume_rolls_back_unsealed_corrections(tmp_path):
         assert float(state["step"]) == 6
         for key in ("step", "exp_avg", "exp_avg_sq"):
             assert torch.equal(state[key], resumed["state"][index][key])
+
+
+def train_per_sample(backend, root, **kwargs):
+    return train_online(backend, records(4), CompleteBatchFeedback({"0", "3"}), root,
+        max_attempts=8, budget_unit="attempts", checkpoint_every=4,
+        feedback_routing="split_nll_kl", optimizer_name="adamw", rollout_batch_size=4,
+        batch_update_schedule="per_sample_routed", lr=.01, max_update_norm=.01,
+        audit_loss_change=True, routing_window_size=4, **kwargs)
+
+
+def test_per_sample_routed_recomputes_and_updates_each_answer_in_original_order(tmp_path):
+    backend = SplitBatchBackend()
+    manifest = train_per_sample(backend, tmp_path)
+    assert manifest["counts"] == dict(attempted=8, updated=8, skipped=0, optimizer_steps=8)
+    assert manifest["batch_update_schedule"] == "per_sample_routed"
+    rows = read_rows(tmp_path)
+    assert [row["routed_optimizer_step"] for row in rows] == list(range(1, 9))
+    assert [row["optimizer_step_advanced_count"] for row in rows] == [0, 0, 0, 4] * 2
+    for batch_index in range(2):
+        batch = rows[batch_index * 4:batch_index * 4 + 4]
+        first_forwards = {}
+        for kind, record_id, weights in backend.batch_forwards[batch_index]:
+            first_forwards.setdefault((kind, record_id), weights)
+        assert list(first_forwards) == [(row["update_branch"], row["record_id"]) for row in batch]
+        values = list(first_forwards.values())
+        assert all(not torch.equal(left, right) for left, right in zip(values, values[1:]))
+    for row in rows:
+        assert row["actual_positive_dot"] <= 0
+        assert row["positive_loss_after_batch"] is not None
+        if row["update_branch"] == "retention":
+            assert row["positive_objective"] == "nll_protected_kl"
+            assert row["positive_loss"] > row["positive_reference_kl"]
+            assert row["weighted_reference_kl"] == pytest.approx(.1 * row["positive_reference_kl"])
+            assert row["weighted_reference_kl_after"] == pytest.approx(.1 * row["positive_reference_kl_after"])
+            assert row["positive_loss_after"] < row["positive_loss"]
+            assert row["effective_max_update_norm"] == .001
+            assert row["positive_reference_kl_after_batch"] is not None
+    plan = json.loads((tmp_path / "plan.json").read_text())
+    assert plan["signature"]["batch_update_schedule"] == "per_sample_routed"
+    assert plan["settings"]["answer_routing"]["retention_nll_coefficient"] == 1
+
+
+def test_per_sample_resume_replays_interrupted_batch_and_preserves_moments(tmp_path):
+    expected = SplitBatchBackend()
+    train_per_sample(expected, tmp_path / "full")
+    interrupted = SplitBatchBackend(fail_on_kl_batch=2)
+    root = tmp_path / "resume"
+    with pytest.raises(RuntimeError, match="intentional interruption"):
+        train_per_sample(interrupted, root)
+    pointer = json.loads((root / "latest_checkpoint.json").read_text())
+    assert pointer["attempted"] == pointer["optimizer_steps"] == 4
+    recovered = SplitBatchBackend()
+    result = train_per_sample(recovered, root, resume="auto")
+    assert result["counts"]["optimizer_steps"] == 8
+    assert recovered.generations == expected.generations[4:]
+    assert torch.equal(recovered.model.weight, expected.model.weight)
+    states = []
+    for directory in (tmp_path / "full", root):
+        pointer = json.loads((directory / "latest_checkpoint.json").read_text())
+        states.append(torch.load(directory / pointer["path"] / "optimizer_state.pt", weights_only=True))
+    for index, state in states[0]["state"].items():
+        assert float(state["step"]) == 8
+        for key in ("step", "exp_avg", "exp_avg_sq"):
+            assert torch.equal(state[key], states[1]["state"][index][key])
+
+
+def test_per_sample_skips_do_not_advance_optimizer(tmp_path):
+    result = train_online(BatchBackend(), records(4), BatchFeedback({"0"}), tmp_path,
+        max_attempts=8, budget_unit="attempts", feedback_routing="split_nll_kl",
+        optimizer_name="adamw", rollout_batch_size=4, batch_update_schedule="per_sample_routed",
+        lr=.01, max_update_norm=.01)
+    assert result["counts"] == dict(attempted=8, updated=6, skipped=2, optimizer_steps=6)
+    assert [row["routed_optimizer_step"] for row in read_rows(tmp_path) if not row["skipped"]] == list(range(1, 7))
