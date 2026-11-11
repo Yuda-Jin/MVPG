@@ -220,7 +220,9 @@ def main(argv=None):
             verifier_process = FaithScoreVerifierProcess(args.verifier_model,
                 python_executable=args.verifier_python, device=args.verifier_device,
                 precision=args.precision, max_new_tokens=args.verifier_max_new_tokens,
-                log_path=Path(args.output_dir) / "details" / "verifier_worker.log")
+                # Keep worker startup logs beside the run: train_online requires
+                # a genuinely empty directory before it seals a new plan.
+                log_path=Path(args.output_dir).parent / (Path(args.output_dir).name + ".verifier_worker.log"))
             feedback = make_feedback(args, verifier=verifier_process)
             backend = make_backend(args)
         elif args.share_verifier_backbone:
