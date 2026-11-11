@@ -9,6 +9,10 @@
 
 - [LLaVA-13B：逐样本纯 KL，两轮实验](output/mvpg_routedkl_experiments/per_sample_purekl_coco13b_2epoch_20261110/completion_report.md)：2026-11-11 完成 10,000 次推理、8,994 次独立更新；5,000/10,000 次推理的两轮检查点各完成 11 个评估阶段。独立表附既有统一协议原始13B基线、生成长度与100个百次窗口记录。
 
+## 进行中实验
+
+- [Qwen2.5-VL-7B：逐样本纯 KL，两轮实验](output/mvpg_routedkl_experiments/per_sample_purekl_coco_qwen25vl7b_2epoch_20261111/README.md)：2026-11-11 启动验证及训练监督程序；相同 COCO 5000 张、累计 10000 次推理，保持混合回答样本内调制和全正回答逐条纯 KL 更新。正式训练结束后自动评估第 5000、10000 次推理检查点，结果独立保存，尚无评估成绩。
+
 ## 幻觉指标
 
 ### COCO：FaithScore实验
