@@ -11,6 +11,8 @@
 
 ## 进行中实验
 
+- [LLaVA-7B：当前配置逐样本纯 KL，两轮重跑](output/mvpg_routedkl_experiments/per_sample_purekl_coco7b_2epoch_20261111/README.md)：2026-11-11 安排在 Qwen 训练及两轮评估全部完成后串行启动。原始 7B 新 LoRA，同一 COCO 5000 图、累计 10000 次推理；全正回答独立纯 KL，混合回答样本内调制。自动评估第 5000、10000 次推理检查点；本轮结果单独保存，尚无训练及评估成绩。
+
 - [Qwen2.5-VL-7B：逐样本纯 KL，两轮实验](output/mvpg_routedkl_experiments/per_sample_purekl_coco_qwen25vl7b_2epoch_20261111/README.md)：2026-11-11 启动验证及训练监督程序；相同 COCO 5000 张、累计 10000 次推理，保持混合回答样本内调制和全正回答逐条纯 KL 更新。正式训练结束后自动评估第 5000、10000 次推理检查点，结果独立保存，尚无评估成绩。
 
 ## 幻觉指标
