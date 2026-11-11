@@ -1,4 +1,4 @@
-"""Launch current-policy LLaVA training with frozen FaithScore feedback."""
+"""Launch current-policy visual language training with frozen FaithScore feedback."""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +16,11 @@ def build_parser():
     parser.add_argument("--input", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--model-name", required=True)
+    parser.add_argument("--student-family", choices=("llava15", "qwen25_vl"), default="llava15")
+    parser.add_argument("--qwen-min-pixels", type=int)
+    parser.add_argument("--qwen-max-pixels", type=int)
+    parser.add_argument("--qwen-attention-implementation", choices=("sdpa", "eager"), default="sdpa")
+    parser.add_argument("--verifier-python", help="Run the unchanged LLaVA FaithScore verifier in its existing Python environment")
     parser.add_argument("--verifier-model", required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--verifier-device", default="cuda")
@@ -96,6 +101,12 @@ def _gradient_inputs(module, args, kwargs):
 
 
 def make_backend(args):
+    if args.student_family == "qwen25_vl":
+        from mvpg_run.claim_feedback.qwen_backend import Qwen25VLBackend
+        return Qwen25VLBackend(args.model_name, device=args.device, precision=args.precision,
+            train=True, lora_rank=args.lora_rank, lora_alpha=args.lora_alpha,
+            min_pixels=args.qwen_min_pixels, max_pixels=args.qwen_max_pixels,
+            attn_implementation=args.qwen_attention_implementation)
     from mvpg_run.claim_feedback.backends import LlavaBackend
     import inspect
     import functools
@@ -151,6 +162,9 @@ def make_backend(args):
 
 def _validate_shared_verifier_args(args):
     """Sharing changes allocation only: the frozen verifier must be the same base."""
+    if args.share_verifier_backbone and (getattr(args, "verifier_python", None)
+            or getattr(args, "student_family", "llava15") != "llava15"):
+        raise ValueError("Shared FaithScore requires a LLaVA student and no external verifier worker")
     if not args.share_verifier_backbone:
         return
     if Path(args.model_name).expanduser().resolve() != Path(args.verifier_model).expanduser().resolve():
@@ -199,70 +213,96 @@ def main(argv=None):
     records = [{"id": str(r["id"]), "image": r["image"], "question": r["question"],
                 "response": "", "claims": [], "metadata": r.get("metadata", {})} for r in raw]
     seed_everything(args.seed)
-    if args.share_verifier_backbone:
-        from mvpg_run.claim_feedback.faithscore_verifier import FaithScoreVerifier
-        backend = make_backend(args)
-        verifier = FaithScoreVerifier.from_backend(backend, model_name=args.verifier_model,
-            max_new_tokens=args.verifier_max_new_tokens)
-        feedback = make_feedback(args, verifier=verifier)
-    else:
-        feedback = make_feedback(args)
-        backend = make_backend(args)
-    configuration = {"model_name": str(Path(args.model_name).resolve()),
-        "precision": args.precision, "verifier_model": str(Path(args.verifier_model).resolve()),
-        "input": str(Path(args.input).resolve()),
-        "input_sha256": hashlib.sha256(Path(args.input).read_bytes()).hexdigest(),
-        "gradient_checkpointing": True, "lora_rank": args.lora_rank, "lora_alpha": args.lora_alpha}
-    if args.canonicalize_uncertainty:
-        configuration["canonicalize_uncertainty"] = True
-    if args.share_verifier_backbone:
-        configuration["verifier_execution"] = "shared_frozen_base_with_student_lora_disabled_v1"
-    if args.retention_objective is not None:
-        configuration["retention_objective"] = args.retention_objective
-    if args.positive_objective == "reference_kl":
-        configuration["positive_objective"] = args.positive_objective
-    if args.feedback_routing == "split_nll_kl":
-        configuration.update(feedback_routing=args.feedback_routing,
-                             retention_kl_coefficient=args.retention_kl_coefficient)
-    if args.rollout_batch_size > 1:
-        configuration.update(rollout_batch_size=args.rollout_batch_size,
-                             decomposition_batch_size=args.decomposition_batch_size,
-                             verifier_batch_size=args.verifier_batch_size)
-    if args.batch_update_schedule in ("split_routed", "per_sample_routed"):
-        configuration["batch_update_schedule"] = args.batch_update_schedule
-    source_files = [Path(__file__), *[REPO / "mvpg_run/claim_feedback" / name for name in (
-        "online_training.py", "faithscore_runtime.py", "faithscore_feedback.py",
-        "faithscore_verifier.py", "optimization.py", "backends.py", "data.py")],
-        REPO / "mvpg_run/llava_inference.py"]
-    if args.positive_objective == "reference_kl" or args.feedback_routing == "split_nll_kl":
-        source_files.append(REPO / "mvpg_run/claim_feedback/metrics.py")
-    saved_plan_path = Path(args.output_dir) / "plan.json"
-    has_saved_windows = (saved_plan_path.is_file()
-        and bool(json.loads(saved_plan_path.read_text(encoding="utf-8")).get("routing_windows")))
-    if (args.continue_from or args.routing_window_start is not None or has_saved_windows
-            or (not saved_plan_path.exists() and args.feedback_routing == "split_nll_kl" and args.budget_unit == "attempts")):
-        source_files.append(REPO / "mvpg_run/claim_feedback/routing_windows.py")
-    source_files.append(REPO / "mvpg_run/claim_feedback/training_diagnostics.py")
-    configuration["source_sha256"] = {
-        str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files}
-    result = train_online(backend, records, feedback, args.output_dir,
-        max_updates=args.max_updates, max_attempts=args.max_attempts,
-        checkpoint_every=args.checkpoint_every, seed=args.seed,
-        lr=args.lr, alpha=args.alpha, beta=args.beta, max_update_norm=args.max_update_norm,
-        max_new_tokens=args.max_new_tokens, temperature=args.temperature, top_p=args.top_p,
-        image_root=args.image_root, resume=args.resume, config=configuration,
-        tensorboard=args.tensorboard, audit_loss_change=args.audit_loss_change, log_every=args.log_every,
-        optimizer_name=args.optimizer, optimizer_betas=(args.optimizer_beta1, args.optimizer_beta2),
-        optimizer_eps=args.optimizer_eps, weight_decay=args.weight_decay, init_checkpoint=args.init_checkpoint,
-        budget_unit=args.budget_unit, checkpoint_every_attempts=args.checkpoint_every_attempts,
-        positive_objective=args.positive_objective, feedback_routing=args.feedback_routing,
-        retention_kl_coefficient=args.retention_kl_coefficient,
-        retention_objective=args.retention_objective,
-        continue_from=args.continue_from, routing_window_start=args.routing_window_start,
-        routing_window_size=args.routing_window_size, rollout_batch_size=args.rollout_batch_size,
-        batch_update_schedule=args.batch_update_schedule)
-    print(json.dumps(result, ensure_ascii=False), flush=True)
-    return 0
+    verifier_process = None
+    try:
+        if args.verifier_python:
+            from mvpg_run.claim_feedback.faithscore_worker import FaithScoreVerifierProcess
+            verifier_process = FaithScoreVerifierProcess(args.verifier_model,
+                python_executable=args.verifier_python, device=args.verifier_device,
+                precision=args.precision, max_new_tokens=args.verifier_max_new_tokens,
+                log_path=Path(args.output_dir) / "details" / "verifier_worker.log")
+            feedback = make_feedback(args, verifier=verifier_process)
+            backend = make_backend(args)
+        elif args.share_verifier_backbone:
+            from mvpg_run.claim_feedback.faithscore_verifier import FaithScoreVerifier
+            backend = make_backend(args)
+            verifier = FaithScoreVerifier.from_backend(backend, model_name=args.verifier_model,
+                max_new_tokens=args.verifier_max_new_tokens)
+            feedback = make_feedback(args, verifier=verifier)
+        else:
+            feedback = make_feedback(args)
+            backend = make_backend(args)
+        configuration = {"model_name": str(Path(args.model_name).resolve()),
+            "precision": args.precision, "verifier_model": str(Path(args.verifier_model).resolve()),
+            "input": str(Path(args.input).resolve()),
+            "input_sha256": hashlib.sha256(Path(args.input).read_bytes()).hexdigest(),
+            "gradient_checkpointing": True, "lora_rank": args.lora_rank, "lora_alpha": args.lora_alpha}
+        if args.student_family != "llava15":
+            configuration.update(student_family=args.student_family, qwen_processor=backend.processor_config,
+                student_runtime=backend.runtime_versions,
+                reference_model=str(Path(args.model_name).resolve()),
+                reference_execution="same_student_backbone_with_lora_disabled")
+        if args.verifier_python:
+            configuration.update(verifier_execution="independent_oldenv_faithscore_worker_v1",
+                verifier_python=str(Path(args.verifier_python).resolve()))
+        if args.canonicalize_uncertainty:
+            configuration["canonicalize_uncertainty"] = True
+        if args.share_verifier_backbone:
+            configuration["verifier_execution"] = "shared_frozen_base_with_student_lora_disabled_v1"
+        if args.retention_objective is not None:
+            configuration["retention_objective"] = args.retention_objective
+        if args.positive_objective == "reference_kl":
+            configuration["positive_objective"] = args.positive_objective
+        if args.feedback_routing == "split_nll_kl":
+            configuration.update(feedback_routing=args.feedback_routing,
+                                 retention_kl_coefficient=args.retention_kl_coefficient)
+        if args.rollout_batch_size > 1:
+            configuration.update(rollout_batch_size=args.rollout_batch_size,
+                                 decomposition_batch_size=args.decomposition_batch_size,
+                                 verifier_batch_size=args.verifier_batch_size)
+        if args.batch_update_schedule in ("split_routed", "per_sample_routed"):
+            configuration["batch_update_schedule"] = args.batch_update_schedule
+        source_files = [Path(__file__), *[REPO / "mvpg_run/claim_feedback" / name for name in (
+            "online_training.py", "faithscore_runtime.py", "faithscore_feedback.py",
+            "faithscore_verifier.py", "optimization.py", "backends.py", "data.py")],
+            REPO / "mvpg_run/llava_inference.py"]
+        if args.student_family == "qwen25_vl":
+            source_files.append(REPO / "mvpg_run/claim_feedback/qwen_backend.py")
+        if args.verifier_python:
+            source_files += [REPO / "mvpg_run/claim_feedback/faithscore_worker.py",
+                             REPO / "run/faithscore_verifier_worker.py"]
+        if args.positive_objective == "reference_kl" or args.feedback_routing == "split_nll_kl":
+            source_files.append(REPO / "mvpg_run/claim_feedback/metrics.py")
+        saved_plan_path = Path(args.output_dir) / "plan.json"
+        has_saved_windows = (saved_plan_path.is_file()
+            and bool(json.loads(saved_plan_path.read_text(encoding="utf-8")).get("routing_windows")))
+        if (args.continue_from or args.routing_window_start is not None or has_saved_windows
+                or (not saved_plan_path.exists() and args.feedback_routing == "split_nll_kl" and args.budget_unit == "attempts")):
+            source_files.append(REPO / "mvpg_run/claim_feedback/routing_windows.py")
+        source_files.append(REPO / "mvpg_run/claim_feedback/training_diagnostics.py")
+        configuration["source_sha256"] = {
+            str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files}
+        result = train_online(backend, records, feedback, args.output_dir,
+            max_updates=args.max_updates, max_attempts=args.max_attempts,
+            checkpoint_every=args.checkpoint_every, seed=args.seed,
+            lr=args.lr, alpha=args.alpha, beta=args.beta, max_update_norm=args.max_update_norm,
+            max_new_tokens=args.max_new_tokens, temperature=args.temperature, top_p=args.top_p,
+            image_root=args.image_root, resume=args.resume, config=configuration,
+            tensorboard=args.tensorboard, audit_loss_change=args.audit_loss_change, log_every=args.log_every,
+            optimizer_name=args.optimizer, optimizer_betas=(args.optimizer_beta1, args.optimizer_beta2),
+            optimizer_eps=args.optimizer_eps, weight_decay=args.weight_decay, init_checkpoint=args.init_checkpoint,
+            budget_unit=args.budget_unit, checkpoint_every_attempts=args.checkpoint_every_attempts,
+            positive_objective=args.positive_objective, feedback_routing=args.feedback_routing,
+            retention_kl_coefficient=args.retention_kl_coefficient,
+            retention_objective=args.retention_objective,
+            continue_from=args.continue_from, routing_window_start=args.routing_window_start,
+            routing_window_size=args.routing_window_size, rollout_batch_size=args.rollout_batch_size,
+            batch_update_schedule=args.batch_update_schedule)
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+        return 0
+    finally:
+        if verifier_process is not None:
+            verifier_process.close()
 
 
 if __name__ == "__main__":

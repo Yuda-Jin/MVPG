@@ -176,6 +176,20 @@ def checkpoint_info(path, model_base=None):
             "training_manifest": str(state_path) if state_path else None}
     if online_path.is_file() and "optimizer_steps" in state["counts"]:
         info.update(attempted=state["counts"]["attempted"], optimizer_steps=state["counts"]["optimizer_steps"])
+    if online_path.is_file():
+        require(state["signature"].get("student_family") in (None, "llava15", "llava", "qwen25_vl"),
+                "Unsupported sealed student model family")
+    if online_path.is_file() and state["signature"].get("student_family") == "qwen25_vl":
+        processor = state["signature"].get("qwen_processor")
+        require(isinstance(processor, dict) and processor.get("padding_side") == "left"
+                and processor.get("attn_implementation") == "sdpa"
+                and isinstance(processor.get("chat_template_sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", processor["chat_template_sha256"])
+                and all(type(processor.get(key)) is int and processor[key] > 0
+                        for key in ("min_pixels", "max_pixels"))
+                and processor["min_pixels"] <= processor["max_pixels"],
+                "Qwen checkpoint lacks a supported sealed native processor configuration")
+        info.update(student_family="qwen25_vl", qwen_processor=dict(processor))
     return info
 
 

@@ -90,6 +90,12 @@ def make_protocol(args, env):
                  for step in args.steps]
         require([info["step"] for info in infos] == args.steps, "Checkpoint names and sealed update counts differ")
     require(len({info["model_base"] for info in infos}) == 1, "Checkpoints use different base models")
+    families = {info.get("student_family", "llava15") for info in infos}
+    require(len(families) == 1, "Checkpoints use different model families")
+    qwen = families == {"qwen25_vl"}
+    if qwen:
+        require(all(info["qwen_processor"] == infos[0]["qwen_processor"] for info in infos),
+                "Qwen checkpoints use different native processor settings")
     endpoint = env.get("OPENAI_ENDPOINT") or env.get("OPENAI_BASE_URL") or None
     if endpoint:
         uri = urlsplit(endpoint)
@@ -108,6 +114,10 @@ def make_protocol(args, env):
     code = list(base.glob("*.py")) + [Path(__file__), REPO / "run/evaluate_checkpoint.py",
         REPO / "run/summarize_eval_results.py", REPO / "mvpg_run/eval_batch.py",
         REPO / "mvpg_run/llava_inference.py"]
+    if qwen:
+        code += [REPO / name for name in ("run/generate_qwen_benchmarks.py",
+            "mvpg_run/released_generation.py", "mvpg_run/released_models.py",
+            "mvpg_run/claim_feedback/qwen_backend.py", "mvpg_run/claim_feedback/backends.py")]
     require(all(path.is_file() for path in data_files + code), "Required benchmark data or implementation is missing")
     protocol = {"schema": "faithscore_retention_evaluation_v1", "checkpoints": infos,
             "data_root": str(args.data_root), "batch_size": args.batch_size,
@@ -123,6 +133,17 @@ def make_protocol(args, env):
         protocol["evaluation_mode"] = "single_checkpoint_without_fresh_baseline"
     if local_objects:
         protocol["object_mode"] = "local"
+    if qwen:
+        from run.generate_qwen_benchmarks import native_generation_settings
+        protocol["generation"].update(image_aspect_ratio="native_processor", conv_mode="native_qwen25vl",
+            num_beams=1, qwen_processor=infos[0]["qwen_processor"],
+            **native_generation_settings(infos[0]["model_base"]),
+            effective_batch_sizes={bench: 1 if bench in {"mmhal", "object"} else args.batch_size
+                                   for bench in BENCHMARKS})
+    if getattr(args, "scorer_python", None):
+        executable = Path(args.scorer_python).expanduser().resolve()
+        require(executable.is_file(), "Scorer Python executable is missing")
+        protocol["scorer_python"] = str(executable)
     return protocol
 
 
@@ -171,6 +192,10 @@ def preserve(path):
 
 
 def generation_command(bench, info, answer, source, data, batch_size):
+    if info.get("student_family") == "qwen25_vl":
+        return [sys.executable, "-u", "run/generate_qwen_benchmarks.py", "--checkpoint", info["checkpoint"],
+                "--benchmark", bench, "--question-file", str(source), "--data-root", str(data),
+                "--output", str(answer), "--batch-size", str(batch_size)]
     base = "eval_llava_rlhf_coco/"
     common = ["--model-path", info["model_base"], "--use-qlora", "True", "--qlora-path", info["checkpoint"],
               "--temperature", "0.0", "--image_aspect_ratio", "pad"]
@@ -312,16 +337,23 @@ class Evaluation:
         command = generation_command(bench, info, answer, self.paths[bench], self.args.data_root, self.args.batch_size)
         env = dict(self.env, MMHAL_DATA_ROOT=str(self.args.data_root / "mmhal"))
         self.external_args = (info, self.paths[bench], self.args.batch_size)
+        qwen = info.get("student_family") == "qwen25_vl"
+        outputs = [answer, Path(str(answer) + ".generation.json")] if qwen else [answer]
+        def validate():
+            validate_answers(bench, answer, self.paths[bench])
+            if qwen:
+                from run.generate_qwen_benchmarks import validate_receipt
+                validate_receipt(answer, info, self.paths[bench], bench, self.args.batch_size)
         return self.stage(step, bench + "_generate", command,
             [self.paths[bench], Path(info["checkpoint"]) / "adapter_config.json",
              *[Path(info["checkpoint"]) / name for name in info["adapter_sha256"] if name != "adapter_config.json"]],
-            [answer], lambda: validate_answers(bench, answer, self.paths[bench]), env=env,
-            external=root / f"{bench}_generate.external.json" if bench == "qa" else None)
+            outputs, validate, env=env,
+            external=root / f"{bench}_generate.external.json" if bench == "qa" and not qwen else None)
 
     def score(self, bench, info):
         step = info["step"]
         root, answer = self.paths_for(step, bench)
-        prefix = [sys.executable, "-u"]
+        prefix = [self.protocol.get("scorer_python", sys.executable), "-u"]
         base = REPO / "eval_llava_rlhf_coco"
         judge = self.protocol["judge"]["model"]
         review = root / f"reviews/{bench}.jsonl"
@@ -473,6 +505,8 @@ def parse_args(argv=None):
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--data-root", required=True, type=Path)
     parser.add_argument("--model-base")
+    parser.add_argument("--scorer-python", type=Path,
+                        help="Optional existing Python environment for unchanged benchmark scoring scripts")
     parser.add_argument("--env-file", type=Path, default=REPO / ".env")
     parser.add_argument("--steps", default=None)
     parser.add_argument("--single-checkpoint", action="store_true",
