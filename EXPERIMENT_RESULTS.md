@@ -7,9 +7,7 @@
 - [上一轮合批推理、分流更新：四个 epoch](output/mvpg_routedkl_experiments/split_routed_faithscore_coco7b/evaluation/epoch_results.md)
 - [逐样本 NLL＋调制 KL：3,000 次推理检查点](output/mvpg_routedkl_experiments/per_sample_positive_kl_coco7b_2epoch_20261110/epoch_evaluation/epoch_results.md)：2026-11-10 完成全部 11 个评估阶段；4,000 次评估已取消，训练保持暂停。
 
-进行中的实验另行记录，不填入已完成成绩表：
-
-- [LLaVA-13B：逐样本纯 KL，两轮实验](output/mvpg_routedkl_experiments/per_sample_purekl_coco13b_2epoch_20261110/README.md)：全正回答各自执行纯 KL 更新，含负回答保留样本内正负 NLL 调制；计划在 5,000、10,000 次推理的检查点分别评估，并生成独立结果表。
+- [LLaVA-13B：逐样本纯 KL，两轮实验](output/mvpg_routedkl_experiments/per_sample_purekl_coco13b_2epoch_20261110/completion_report.md)：2026-11-11 完成 10,000 次推理、8,994 次独立更新；5,000/10,000 次推理的两轮检查点各完成 11 个评估阶段。独立表附既有统一协议原始13B基线、生成长度与100个百次窗口记录。
 
 ## 幻觉指标
 
