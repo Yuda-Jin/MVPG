@@ -176,11 +176,38 @@ def checkpoint_info(path, model_base=None):
             "training_manifest": str(state_path) if state_path else None}
     if online_path.is_file() and "optimizer_steps" in state["counts"]:
         info.update(attempted=state["counts"]["attempted"], optimizer_steps=state["counts"]["optimizer_steps"])
+    metadata = {}
     if online_path.is_file():
-        require(state["signature"].get("student_family") in (None, "llava15", "llava", "qwen25_vl"),
+        signature = state["signature"]
+        metadata = {key: signature[key] for key in ("student_family", "qwen_processor") if key in signature}
+        # The online trainer seals native processor settings in plan.config;
+        # older backend signatures do not duplicate them. Read the immutable
+        # plan identified by this checkpoint, never an unverified live manifest.
+        plan_path = checkpoint.parent / "plan.json"
+        if plan_path.is_file() and state.get("plan_sha256"):
+            from mvpg_run.claim_feedback.online_training import _digest
+
+            plan = read(plan_path)
+            require(isinstance(plan, dict) and plan.get("signature") == signature
+                    and plan.get("schema") == state["schema"] and _digest(plan) == state["plan_sha256"],
+                    "Online model metadata does not match its sealed training plan")
+            config = plan.get("config", {})
+            require(isinstance(config, dict), "Invalid sealed training model configuration")
+            require(config.get("model_name") is None
+                    or Path(config["model_name"]).expanduser().resolve() == Path(signature["model_name"]).expanduser().resolve(),
+                    "Sealed plan and checkpoint base-model identities differ")
+            for key in ("student_family", "qwen_processor"):
+                if key in config:
+                    require(key not in metadata or metadata[key] == config[key],
+                            f"Sealed plan and checkpoint {key} differ")
+                    metadata[key] = config[key]
+        qwen_backend = signature.get("backend_class") == "mvpg_run.claim_feedback.qwen_backend.Qwen25VLBackend"
+        require(not qwen_backend or metadata.get("student_family") == "qwen25_vl",
+                "Qwen checkpoint lacks sealed native model metadata; refusing the LLaVA fallback")
+        require(metadata.get("student_family") in (None, "llava15", "llava", "qwen25_vl"),
                 "Unsupported sealed student model family")
-    if online_path.is_file() and state["signature"].get("student_family") == "qwen25_vl":
-        processor = state["signature"].get("qwen_processor")
+    if metadata.get("student_family") == "qwen25_vl":
+        processor = metadata.get("qwen_processor")
         require(isinstance(processor, dict) and processor.get("padding_side") == "left"
                 and processor.get("attn_implementation") == "sdpa"
                 and isinstance(processor.get("chat_template_sha256"), str)

@@ -32,6 +32,64 @@ def zero_checkpoint(tmp_path):
     return checkpoint, state
 
 
+def plan_metadata_checkpoint(tmp_path):
+    """Match the real trainer: backend signature plus native settings in config."""
+    from mvpg_run.claim_feedback.checkpointing import backend_signature
+    from mvpg_run.claim_feedback.online_training import _digest
+
+    checkpoint, state = zero_checkpoint(tmp_path)
+    backend_type = type("Qwen25VLBackend", (), {"__module__": "mvpg_run.claim_feedback.qwen_backend"})
+    backend = backend_type()
+    backend.model = SimpleNamespace(named_parameters=lambda: [])
+    config = dict(model_name=str(tmp_path / "Qwen"), student_family="qwen25_vl", qwen_processor=settings())
+    state["signature"] = backend_signature(backend, config)
+    plan = dict(schema=state["schema"], signature=state["signature"], config=config, image_count=5000)
+    state["plan_sha256"] = _digest(plan)
+    (checkpoint.parent / "plan.json").write_text(json.dumps(plan))
+    (checkpoint / "online_state.json").write_text(json.dumps(state))
+    return checkpoint, state
+
+
+def test_real_training_metadata_selects_native_qwen_generation_without_resealing(tmp_path):
+    checkpoint, state = plan_metadata_checkpoint(tmp_path)
+    assert "student_family" not in state["signature"]
+    assert "qwen_processor" not in state["signature"]
+    before = {p: p.read_bytes() for p in checkpoint.iterdir()}
+    info = ec.checkpoint_info(checkpoint)
+    assert info["student_family"] == "qwen25_vl" and info["qwen_processor"] == settings()
+    for bench in er.BENCHMARKS:
+        command = er.generation_command(bench, info, tmp_path / "answers", tmp_path / "questions", tmp_path, 4)
+        assert command[2] == "run/generate_qwen_benchmarks.py"
+        assert "--image_aspect_ratio" not in command and "--use-qlora" not in command
+    assert {p: p.read_bytes() for p in checkpoint.iterdir()} == before
+
+
+@pytest.mark.parametrize("damage", ["changed_plan", "missing_plan", "wrong_model", "wrong_family", "invalid_processor"])
+def test_qwen_plan_metadata_is_verified_before_dispatch(tmp_path, damage):
+    from mvpg_run.claim_feedback.online_training import _digest
+
+    checkpoint, state = plan_metadata_checkpoint(tmp_path)
+    path = checkpoint.parent / "plan.json"
+    plan = ec.read(path)
+    if damage == "missing_plan":
+        path.unlink()
+    else:
+        if damage == "changed_plan":
+            plan["config"]["qwen_processor"]["max_pixels"] += 1
+        elif damage == "wrong_model":
+            plan["config"]["model_name"] = str(tmp_path / "other")
+        elif damage == "wrong_family":
+            plan["config"]["student_family"] = "llava15"
+        elif damage == "invalid_processor":
+            plan["config"]["qwen_processor"]["padding_side"] = "right"
+        path.write_text(json.dumps(plan))
+        if damage != "changed_plan":
+            state["plan_sha256"] = _digest(plan)
+            (checkpoint / "online_state.json").write_text(json.dumps(state))
+    with pytest.raises(ValueError, match="sealed|base-model|native processor"):
+        ec.checkpoint_info(checkpoint)
+
+
 def test_checkpoint_preserves_native_processor_from_sealed_identity(tmp_path):
     checkpoint, state = zero_checkpoint(tmp_path)
     info = ec.checkpoint_info(checkpoint)
@@ -53,8 +111,9 @@ def test_qwen_generation_does_not_receive_llava_template_or_square_padding(tmp_p
         assert "--image_aspect_ratio" not in command and "--use-qlora" not in command
 
 
-def test_native_protocol_and_old_scorer_executable_are_sealed(tmp_path, monkeypatch):
-    checkpoint, _ = zero_checkpoint(tmp_path)
+@pytest.mark.parametrize("checkpoint_factory", [zero_checkpoint, plan_metadata_checkpoint])
+def test_native_protocol_and_old_scorer_executable_are_sealed(tmp_path, monkeypatch, checkpoint_factory):
+    checkpoint, _ = checkpoint_factory(tmp_path)
     data = tmp_path / "data"
     (data / "mmhal").mkdir(parents=True)
     (data / "mmhal/response_template.json").write_text("[]")
