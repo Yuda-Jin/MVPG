@@ -4,6 +4,8 @@
 
 完整归档见 [2026-11-13 方法结果汇总](../../paper/our_results_20261113/README.md)，包含三个底模的主结果、历史探索、训练曲线、Excel及可追溯来源。
 
+2026-11-13 补齐当前 LLaVA-7B 训练的 1000—10000 次推理共 10 个整千节点；其中 5000/10000 复用既有完整逐轮评估，新增评估 8 个节点。独立保存 [检查点 Excel](../../paper/our_results_20261113/checkpoint_sweep_llava7b/results.xlsx) 与 [成绩及长度曲线](../../paper/our_results_20261113/checkpoint_sweep_llava7b/checkpoint_results.md)，所有节点沿用 DeepSeek 的 MMHal/QA90 和本地词表 ObjectHal 协议。
+
 近期实验另存独立结果表，以下历史表的 ObjectHal 裁判协议与新表的本地词表协议不同，不直接混合比较：
 
 - [上一轮合批推理、分流更新：四个 epoch](output/mvpg_routedkl_experiments/split_routed_faithscore_coco7b/evaluation/epoch_results.md)
