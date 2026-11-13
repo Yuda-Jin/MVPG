@@ -2,6 +2,8 @@
 
 本表仅收录本项目已完成的本地实验评估，保留历次结果；不混入参考论文原报，也不收录仅完成训练的记录。
 
+完整归档见 [2026-11-13 方法结果汇总](../../paper/our_results_20261113/README.md)，包含三个底模的主结果、历史探索、训练曲线、Excel及可追溯来源。
+
 近期实验另存独立结果表，以下历史表的 ObjectHal 裁判协议与新表的本地词表协议不同，不直接混合比较：
 
 - [上一轮合批推理、分流更新：四个 epoch](output/mvpg_routedkl_experiments/split_routed_faithscore_coco7b/evaluation/epoch_results.md)
@@ -11,9 +13,7 @@
 
 - [Qwen2.5-VL-7B：逐样本纯 KL，两轮结果](output/mvpg_routedkl_experiments/per_sample_purekl_coco_qwen25vl7b_2epoch_20261111/epoch_evaluation/epoch_results.md)：2026-11-13 北京时间 01:19 完成两个确切 epoch 检查点的评估，各 11 阶段；文件哈希及模型身份复核通过。累计 10000 次推理、3254 次纠错、4267 次纯 KL、2479 次跳过。初次评估的模型识别错误已修复并保留失败记录，未重新训练或修改检查点。
 
-## 进行中实验
-
-- [LLaVA-7B：当前配置逐样本纯 KL，两轮重跑](output/mvpg_routedkl_experiments/per_sample_purekl_coco7b_2epoch_20261111/README.md)：Qwen 全部完成后自动启动，2026-11-13 北京时间 09:19 完成 10000 次推理、2255 次纠错、6788 次独立纯 KL、957 次跳过。正在串行评估第 5000、10000 次推理检查点；本轮成绩保存在独立表，暂未完成全部评估。
+- [LLaVA-7B：当前配置逐样本纯 KL，两轮结果](output/mvpg_routedkl_experiments/per_sample_purekl_coco7b_2epoch_20261111/epoch_evaluation/epoch_results.md)：Qwen 全部完成后自动启动，2026-11-13 北京时间 10:31 完成训练及两轮评估。累计 10000 次推理、2255 次纠错、6788 次独立纯 KL、957 次跳过；确切 5000/10000 次推理检查点各完成 11 阶段、15 个结果文件校验。独立表包含生成长度及全部 11 项主要指标。
 
 ## 幻觉指标
 
