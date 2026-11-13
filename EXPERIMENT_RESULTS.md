@@ -9,11 +9,11 @@
 
 - [LLaVA-13B：逐样本纯 KL，两轮实验](output/mvpg_routedkl_experiments/per_sample_purekl_coco13b_2epoch_20261110/completion_report.md)：2026-11-11 完成 10,000 次推理、8,994 次独立更新；5,000/10,000 次推理的两轮检查点各完成 11 个评估阶段。独立表附既有统一协议原始13B基线、生成长度与100个百次窗口记录。
 
+- [Qwen2.5-VL-7B：逐样本纯 KL，两轮结果](output/mvpg_routedkl_experiments/per_sample_purekl_coco_qwen25vl7b_2epoch_20261111/epoch_evaluation/epoch_results.md)：2026-11-13 北京时间 01:19 完成两个确切 epoch 检查点的评估，各 11 阶段；文件哈希及模型身份复核通过。累计 10000 次推理、3254 次纠错、4267 次纯 KL、2479 次跳过。初次评估的模型识别错误已修复并保留失败记录，未重新训练或修改检查点。
+
 ## 进行中实验
 
-- [LLaVA-7B：当前配置逐样本纯 KL，两轮重跑](output/mvpg_routedkl_experiments/per_sample_purekl_coco7b_2epoch_20261111/README.md)：2026-11-11 安排在 Qwen 训练及两轮评估全部完成后串行启动。原始 7B 新 LoRA，同一 COCO 5000 图、累计 10000 次推理；全正回答独立纯 KL，混合回答样本内调制。自动评估第 5000、10000 次推理检查点；本轮结果单独保存，尚无训练及评估成绩。
-
-- [Qwen2.5-VL-7B：逐样本纯 KL，两轮实验](output/mvpg_routedkl_experiments/per_sample_purekl_coco_qwen25vl7b_2epoch_20261111/README.md)：2026-11-12 完成 10000 次推理，3254 次纠错、4267 次逐样本纯 KL、2479 次跳过。初次评估因模型类型识别错误在生成前失败；已保留原训练产物和失败日志，修复后恢复第 5000、10000 次推理检查点的两轮评估。仍无完整评估成绩，后续 LLaVA-7B 队列继续等待两轮成功完成。
+- [LLaVA-7B：当前配置逐样本纯 KL，两轮重跑](output/mvpg_routedkl_experiments/per_sample_purekl_coco7b_2epoch_20261111/README.md)：Qwen 全部完成后自动启动，2026-11-13 北京时间 09:19 完成 10000 次推理、2255 次纠错、6788 次独立纯 KL、957 次跳过。正在串行评估第 5000、10000 次推理检查点；本轮成绩保存在独立表，暂未完成全部评估。
 
 ## 幻觉指标
 
