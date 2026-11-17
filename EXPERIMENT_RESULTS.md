@@ -4,6 +4,8 @@
 
 运行中实验（未纳入下方成绩表）：[SpanCalib 双路反馈替换实验](docs/spancalib_dual_experiment.md)，2026-11-17 启动。最新指示仅运行 LLaVA-7B 两轮训练与两轮检查点评估；13B/Qwen 排队已取消，准备文件保留。输出总目录名称沿用 `/root/autodl-tmp/output/spancalib_dual_3models_20261117`，只启用其 `llava7b/`。每百次推理和每百次实际更新分别记录分流比例、长度与损失。
 
+并行离线消融（未纳入成绩表）：[SpanCalib 固定离线数据实验](docs/spancalib_offline_experiment.md)，2026-11-17 启动。原始冻结 LLaVA-7B 对同一批 5000 张图各生成一次，由同一 SpanCalib 双路一次标注；保留图片、回答及纠错/未检出错误/不确定记录。学生从同一零更新 LoRA 起点回放两轮，共 10000 次固定样本呈现；有效回答独立纠错或纯 KL 更新，记录每百次呈现及实际更新窗口。正式训练前先验证 24 图两轮回放。独立输出 `/root/autodl-tmp/output/spancalib_offline_coco7b_2epoch_20261117`，自动评估两轮检查点；评估等待在线组完成，避免 GPU 任务冲突。离线训练日志中的回答长度属于固定数据，学生自由生成长度以 benchmark 输出为准。
+
 完整归档见 [2026-11-13 方法结果汇总](../../paper/our_results_20261113/README.md)，包含三个底模的主结果、历史探索、训练曲线、Excel及可追溯来源。
 
 2026-11-13 补齐当前 LLaVA-7B 训练的 1000—10000 次推理共 10 个整千节点；其中 5000/10000 复用既有完整逐轮评估，新增评估 8 个节点。独立保存 [检查点 Excel](../../paper/our_results_20261113/checkpoint_sweep_llava7b/results.xlsx) 与 [成绩及长度曲线](../../paper/our_results_20261113/checkpoint_sweep_llava7b/checkpoint_results.md)，所有节点沿用 DeepSeek 的 MMHal/QA90 和本地词表 ObjectHal 协议。
