@@ -130,6 +130,28 @@ def _memory_peaks():
             for index in range(torch.cuda.device_count())]
 
 
+def make_frozen_backend(args):
+    """Keep original weights, native preprocessing and the online rollout policy."""
+    if args.student_family == "qwen25_vl":
+        from mvpg_run.claim_feedback.qwen_backend import Qwen25VLBackend
+        backend = Qwen25VLBackend(args.model_name, device=args.device, precision=args.precision,
+            train=False, min_pixels=args.qwen_min_pixels, max_pixels=args.qwen_max_pixels,
+            attn_implementation=args.qwen_attention_implementation)
+        # The online Qwen actor uses these sampling overrides. A train=False
+        # backend otherwise inherits the release's different repetition penalty.
+        backend.model.generation_config = copy.deepcopy(backend.model.generation_config)
+        backend.model.generation_config.repetition_penalty = 1.0
+        backend.model.generation_config.top_k = 50
+    else:
+        from mvpg_run.claim_feedback.backends import LlavaBackend
+        backend = LlavaBackend(args.model_name, device=args.device, precision=args.precision, train=False)
+        backend.model.config.cache_shape = (2048,)
+    backend.model.eval()
+    backend.model.requires_grad_(False)
+    backend.model.config.use_cache = True
+    return backend
+
+
 def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
     """Collect a sealed pool; injectable frozen backend/feedback also allow CPU tests."""
     import torch
@@ -152,17 +174,25 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
     generation = {"max_new_tokens": args.max_new_tokens, "temperature": args.temperature,
         "top_p": args.top_p, "batch_size": args.rollout_batch_size, "seed": args.seed}
     span_root = getattr(args, "spancalib_model_root", None)
+    student_family = getattr(args, "student_family", "llava15")
+    if student_family not in {"llava15", "qwen25_vl"}:
+        raise ValueError("Unsupported frozen generator family")
     schema = SPAN_SCHEMA if span_root else SCHEMA
+    if source_files is None:
+        source_files = [REPO / name for name in _source_hashes()]
+        if student_family == "qwen25_vl":
+            source_files.append(REPO / "mvpg_run/claim_feedback/qwen_backend.py")
+        if getattr(args, "verifier_python", None):
+            source_files.extend(REPO / name for name in (
+                "mvpg_run/claim_feedback/faithscore_worker.py", "run/faithscore_verifier_worker.py"))
     if span_root:
         from mvpg_run.claim_feedback.offline_feedback import validate_span_protocol
         validate_span_protocol(feedback_fn.protocol, span_root)
-        if source_files is None:
-            source_files = [REPO / name for name in _source_hashes()]
-            source_files.extend(REPO / "mvpg_run/claim_feedback" / name for name in (
-                "spancalib_online.py", "spancalib_verifier.py", "offline_feedback.py"))
+        source_files = list(source_files) + [REPO / "mvpg_run/claim_feedback" / name for name in (
+            "spancalib_online.py", "spancalib_verifier.py", "offline_feedback.py")]
     plan = {"schema": schema, "image_count": len(records), "input": str(input_path),
         "input_sha256": _sha(input_path), "model_name": str(Path(args.model_name).resolve()),
-        "precision": args.precision,
+        "precision": args.precision, "student_family": student_family,
         "generation": generation, "feedback_protocol": copy.deepcopy(feedback_fn.protocol),
         "source_sha256": _source_hashes(source_files),
         "preparation_settings": {name: getattr(args, name, None) for name in (
@@ -171,6 +201,13 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
             "canonicalize_uncertainty", "verifier_max_new_tokens")},
         "source_order": "image_order(image_count, seed, epoch=0)",
         "generator_policy": "original_frozen_base_no_lora_no_optimizer"}
+    if student_family == "qwen25_vl":
+        plan.update(qwen_processor=copy.deepcopy(backend.processor_config),
+            student_runtime=copy.deepcopy(backend.runtime_versions),
+            qwen_sampling_overrides={"repetition_penalty": 1.0, "top_k": 50})
+    if getattr(args, "verifier_python", None):
+        plan.update(verifier_execution="independent_oldenv_faithscore_worker_v1",
+                    verifier_python=str(Path(args.verifier_python).absolute()))
     if span_root:
         plan.update(spancalib_model_root=str(Path(span_root).resolve()), feedback_backend="spancalib_dual")
     else:
@@ -317,7 +354,6 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
 
 def main(argv=None):
     from run.train_faithscore_online import build_parser, _validate_feedback_args
-    from mvpg_run.claim_feedback.backends import LlavaBackend
 
     parser = build_parser()
     parser.description = __doc__
@@ -334,8 +370,10 @@ def main(argv=None):
         _validate_feedback_args(args)
     except ValueError as exc:
         parser.error(str(exc))
-    if args.student_family != "llava15" or args.share_verifier_backbone or args.verifier_python:
-        parser.error("Offline collection requires separate original LLaVA and frozen feedback backbones")
+    if args.share_verifier_backbone:
+        parser.error("Offline collection requires separate original-generator and frozen feedback backbones")
+    if args.student_family == "qwen25_vl" and not span and not args.verifier_python:
+        parser.error("Qwen collection requires --verifier-python for the original LLaVA FaithScore runtime")
     if args.resume not in (None, "auto"):
         parser.error("Preparation resume accepts only --resume auto")
     if min(args.rollout_batch_size, args.decomposition_batch_size, args.verifier_batch_size) < 1:
@@ -357,12 +395,16 @@ def main(argv=None):
                 feedback = worker.__enter__()
             else:
                 from mvpg_run.claim_feedback.faithscore_runtime import make_feedback
-                feedback = make_feedback(args)
-            backend = LlavaBackend(args.model_name, device=args.device, precision=args.precision, train=False)
-            backend.model.eval()
-            backend.model.requires_grad_(False)
-            backend.model.config.use_cache = True
-            backend.model.config.cache_shape = (2048,)
+                if args.verifier_python:
+                    from mvpg_run.claim_feedback.faithscore_worker import FaithScoreVerifierProcess
+                    worker = FaithScoreVerifierProcess(args.verifier_model,
+                        python_executable=args.verifier_python, device=args.verifier_device,
+                        precision=args.precision, max_new_tokens=args.verifier_max_new_tokens,
+                        log_path=root.parent / (root.name + ".verifier_worker.log"))
+                    feedback = make_feedback(args, verifier=worker)
+                else:
+                    feedback = make_feedback(args)
+            backend = make_frozen_backend(args)
             manifest = prepare_corpus(backend, feedback, args)
         finally:
             if worker is not None:

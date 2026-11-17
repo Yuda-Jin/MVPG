@@ -103,6 +103,18 @@ class FrozenCorpus:
             raise ValueError("Corpus is missing its original feedback_protocol")
         if not isinstance(manifest.get("generation"), dict):
             raise ValueError("Corpus is missing its frozen generation configuration")
+        family = manifest.get("student_family", "llava15")
+        if family not in {"llava15", "qwen25_vl"}:
+            raise ValueError("Corpus contains an unsupported student family")
+        if family == "qwen25_vl":
+            processor = manifest.get("qwen_processor")
+            if (not isinstance(processor, dict)
+                    or not {"min_pixels", "max_pixels", "chat_template_sha256", "attn_implementation"} <= processor.keys()
+                    or not isinstance(manifest.get("student_runtime"), dict)
+                    or not manifest["student_runtime"]):
+                raise ValueError("Frozen Qwen corpus is missing native processor/runtime provenance")
+            if manifest.get("qwen_sampling_overrides") != {"repetition_penalty": 1.0, "top_k": 50}:
+                raise ValueError("Frozen Qwen corpus must preserve the online rollout sampling policy")
         identity_keys = ("model_name", "precision", "spancalib_model_root" if manifest["schema"] == SPAN_CORPUS_SCHEMA else "verifier_model")
         for key in identity_keys:
             if not isinstance(manifest.get(key), str) or not manifest[key]:

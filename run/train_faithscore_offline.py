@@ -40,7 +40,7 @@ def validate_configuration(args, corpus):
         args.verifier_batch_size = 1 if span else 4
     if args.canonicalize_uncertainty is None:
         args.canonicalize_uncertainty = not span
-    required = {"student_family": "llava15", "budget_unit": "attempts",
+    required = {"budget_unit": "attempts",
         "rollout_batch_size": 4, "batch_update_schedule": "per_sample_routed",
         "positive_objective": "nll", "feedback_routing": "split_nll_kl",
         "retention_objective": "reference_kl"}
@@ -56,6 +56,17 @@ def validate_configuration(args, corpus):
     if args.max_attempts <= 0 or args.expected_images <= 0:
         raise ValueError("Offline image and presentation budgets must be positive")
     manifest = corpus.manifest
+    if args.student_family != manifest.get("student_family", "llava15"):
+        raise ValueError("Offline student family differs from the frozen corpus")
+    if args.student_family == "qwen25_vl":
+        processor = manifest.get("qwen_processor", {})
+        for option, key in (("qwen_min_pixels", "min_pixels"), ("qwen_max_pixels", "max_pixels"),
+                            ("qwen_attention_implementation", "attn_implementation")):
+            requested = getattr(args, option)
+            if requested is not None and requested != processor.get(key):
+                raise ValueError(f"Offline {option} differs from the frozen Qwen processor")
+        if manifest.get("qwen_sampling_overrides") != {"repetition_penalty": 1.0, "top_k": 50}:
+            raise ValueError("Offline Qwen sampling differs from the online control")
     if span != (manifest["schema"] == SPAN_CORPUS_SCHEMA):
         raise ValueError("Offline feedback backend differs from the frozen corpus")
     if span:
@@ -106,6 +117,11 @@ def training_configuration(args, corpus):
             verifier_execution="offline_frozen_spancalib_replay_v1")
     else:
         configuration["verifier_model"] = str(Path(args.verifier_model).resolve())
+        configuration["verifier_execution"] = "offline_frozen_faithscore_replay_v1"
+    if args.student_family == "qwen25_vl":
+        configuration.update(qwen_processor=corpus.manifest["qwen_processor"],
+            student_runtime=corpus.manifest["student_runtime"],
+            qwen_sampling_overrides=corpus.manifest["qwen_sampling_overrides"])
     source_files = [Path(__file__), REPO / "run/train_faithscore_online.py",
         REPO / "mvpg_run/llava_inference.py", *[
             REPO / "mvpg_run/claim_feedback" / name for name in (
@@ -114,6 +130,8 @@ def training_configuration(args, corpus):
                 "checkpointing.py", "training.py")]]
     if args.spancalib_model_root:
         source_files.append(REPO / "mvpg_run/claim_feedback/spancalib_verifier.py")
+    if args.student_family == "qwen25_vl":
+        source_files.append(REPO / "mvpg_run/claim_feedback/qwen_backend.py")
     configuration["source_sha256"] = {
         str(path.relative_to(REPO)): file_sha256(path) for path in source_files}
     return configuration
@@ -134,6 +152,11 @@ def main(argv=None):
         from mvpg_run.claim_feedback.online_training import train_online
         seed_everything(args.seed)
         student = make_backend(args)
+        if args.student_family == "qwen25_vl":
+            if student.processor_config != corpus.manifest["qwen_processor"]:
+                raise ValueError("Student native Qwen processor differs from the frozen generator")
+            if student.runtime_versions != corpus.manifest["student_runtime"]:
+                raise ValueError("Student Qwen runtime differs from the frozen generator")
         validation = corpus.validate_alignments(student.tokenizer)
         configuration = training_configuration(args, corpus)
         provenance = dict(corpus.provenance, validation=validation,

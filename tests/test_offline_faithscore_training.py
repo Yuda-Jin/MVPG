@@ -232,7 +232,7 @@ def test_cli_uses_current_per_sample_pure_kl_control_and_binds_corpus(tmp_path):
     assert args.retention_objective == "reference_kl"
     assert args.batch_update_schedule == "per_sample_routed"
     assert args.optimizer == "adamw" and args.lr == 0.002
-    assert not config.get("verifier_execution")
+    assert config["verifier_execution"] == "offline_frozen_faithscore_replay_v1"
     args.init_checkpoint = None
     with pytest.raises(ValueError, match="zero-update"):
         validate_configuration(args, corpus)
