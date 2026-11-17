@@ -242,9 +242,13 @@ def _mean_cell(stat, count_key):
 
 def render_markdown(summary):
     totals, source = summary["totals"], summary["source"]
+    offline = summary.get("counter_unit") == "fixed_example_presentations"
+    unit = "fixed-example presentations" if offline else "inferences"
     lines = ["# SpanCalib training windows", "", f"Source: `{source['path']}`", "",
-        f"Snapshot: {totals['inferences']} inferences; {totals['optimizer_updates']} optimizer updates; "
+        f"Snapshot: {totals['inferences']} {unit}; {totals['optimizer_updates']} optimizer updates; "
         f"{totals['correction_updates']} correction, {totals['retention_updates']} KL, {totals['skipped']} skips.", ""]
+    if offline:
+        lines += ["Offline replay: legacy fields named inferences/attempts count fixed-example presentations, not new model generations. No feedback is recomputed during training.", ""]
     if source["status"] == "waiting_for_steps":
         lines += ["Waiting for steps.jsonl; no training records yet.", ""]
     if source["ignored_incomplete_tail_line"] is not None:
@@ -252,7 +256,7 @@ def render_markdown(summary):
     lines += ["Only independent per-sample updates are counted. A chosen correction/KL route that skips is counted as skip.", "",
         "Partial windows use their actual denominators. Missing measurements remain unavailable; means show observed record counts.", "",
         "Training loss means and feedback routes do not measure held-out hallucination rates or convergence.", ""]
-    for name, title in (("inference_windows", "Every 100 inference attempts"),
+    for name, title in (("inference_windows", "Every 100 fixed-example presentations" if offline else "Every 100 inference attempts"),
                         ("optimizer_windows", "Every 100 actual optimizer updates")):
         windows = summary[name]
         lines += [f"## {title}", "", summary["definitions"][name], "",
@@ -339,6 +343,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         summary = summarize_training(args.train_dir)
+        plan_path = args.train_dir / "plan.json"
+        if plan_path.exists():
+            plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            if plan.get("config", {}).get("counter_unit") == "fixed_example_presentations":
+                summary["counter_unit"] = "fixed_example_presentations"
+                summary["definitions"]["inference_windows"] = "Consecutive 100 fixed cached example presentations, including skips; no fresh inference. All three fractions use actual presentations N."
+                summary["definitions"]["optimizer_windows"] = summary["definitions"]["optimizer_windows"].replace("inferences N", "fixed-example presentations N")
         write_reports(summary, args.output_dir)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"error: {exc}\n")

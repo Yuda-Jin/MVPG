@@ -16,6 +16,7 @@ from .data import align_claims, read_jsonl, validate_record
 
 
 CORPUS_SCHEMA = "mvpg_frozen_faithscore_corpus_v1"
+SPAN_CORPUS_SCHEMA = "mvpg_frozen_spancalib_corpus_v1"
 IDENTITY_FIELDS = ("id", "image", "question")
 GENERATED_FIELDS = (*IDENTITY_FIELDS, "response", "response_ids")
 
@@ -31,6 +32,22 @@ def file_sha256(path):
 def _json_value(value):
     """Compare offsets/tuples in their on-disk JSON representation."""
     return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
+
+
+def validate_span_protocol(protocol, model_root):
+    """Require the same frozen detector and abstention contract as online training."""
+    from .spancalib_verifier import PROTOCOL
+    expected = dict(detector=PROTOCOL, input="image_question_original_response",
+        negative_scope="fused_exact_source_spans", retention="both_detectors_unflagged",
+        unresolved="tagger_only_or_ambiguous_quote_or_invalid_output",
+        precision="bf16", max_new_tokens=512,
+        batch_execution="sequential_whole_answers_preserving_rollout_order")
+    if not isinstance(protocol, dict) or any(protocol.get(k) != v for k, v in expected.items()):
+        raise ValueError("Frozen SpanCalib protocol differs from the online dual-branch contract")
+    if not isinstance(protocol.get("model_root"), str) or Path(protocol["model_root"]).resolve() != Path(model_root).resolve():
+        raise ValueError("Frozen SpanCalib model root differs")
+    if not isinstance(protocol.get("worker_python"), str) or not protocol["worker_python"]:
+        raise ValueError("Frozen SpanCalib worker provenance is missing")
 
 
 def source_records(input_path, *, expected_images):
@@ -73,8 +90,8 @@ class FrozenCorpus:
         self.manifest_sha256 = file_sha256(self.manifest_path)
         self._manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
         manifest = self._manifest
-        if manifest.get("schema") != CORPUS_SCHEMA or manifest.get("status") != "completed":
-            raise ValueError("Offline training requires a completed frozen FaithScore corpus")
+        if manifest.get("schema") not in {CORPUS_SCHEMA, SPAN_CORPUS_SCHEMA} or manifest.get("status") != "completed":
+            raise ValueError("Offline training requires a completed frozen feedback corpus")
         if type(manifest.get("image_count")) is not int or manifest["image_count"] != expected_images:
             raise ValueError("Corpus image_count differs from expected_images")
         if Path(manifest.get("input", "")).resolve() != self.input_path:
@@ -86,9 +103,14 @@ class FrozenCorpus:
             raise ValueError("Corpus is missing its original feedback_protocol")
         if not isinstance(manifest.get("generation"), dict):
             raise ValueError("Corpus is missing its frozen generation configuration")
-        for key in ("model_name", "verifier_model", "precision"):
+        identity_keys = ("model_name", "precision", "spancalib_model_root" if manifest["schema"] == SPAN_CORPUS_SCHEMA else "verifier_model")
+        for key in identity_keys:
             if not isinstance(manifest.get(key), str) or not manifest[key]:
                 raise ValueError(f"Corpus is missing {key}")
+        if manifest["schema"] == SPAN_CORPUS_SCHEMA:
+            if manifest.get("feedback_backend") != "spancalib_dual" or "verifier_model" in manifest:
+                raise ValueError("Frozen SpanCalib corpus has contradictory verifier identity")
+            validate_span_protocol(manifest["feedback_protocol"], manifest["spancalib_model_root"])
         if not isinstance(manifest.get("source_sha256"), dict) or not manifest["source_sha256"]:
             raise ValueError("Corpus is missing preparation source_sha256")
         relative = manifest.get("records_file")
@@ -146,7 +168,7 @@ class FrozenCorpus:
 
     @property
     def provenance(self):
-        return {"schema": CORPUS_SCHEMA, "data_source": "offline_frozen_base",
+        return {"schema": self._manifest["schema"], "data_source": "offline_frozen_base",
             "counter_unit": "fixed_example_presentations", "fresh_rollouts": len(self._sources),
             "fresh_rollouts_during_student_training": 0,
             "corpus": str(self.directory), "manifest_sha256": self.manifest_sha256,
@@ -226,7 +248,9 @@ class FrozenFeedback:
 
     @property
     def protocol(self):
-        return {"kind": "frozen_faithscore_replay_v1", "offline": self._corpus.provenance,
+        kind = ("frozen_spancalib_replay_v1" if self._corpus.manifest["schema"] == SPAN_CORPUS_SCHEMA
+                else "frozen_faithscore_replay_v1")
+        return {"kind": kind, "offline": self._corpus.provenance,
                 "original_feedback_protocol": self._corpus.manifest["feedback_protocol"]}
 
     def __call__(self, generated):

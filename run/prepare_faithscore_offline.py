@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 SCHEMA = "mvpg_frozen_faithscore_corpus_v1"
+SPAN_SCHEMA = "mvpg_frozen_spancalib_corpus_v1"
 IDENTITY_FIELDS = ("id", "image", "question", "response", "response_ids")
 
 
@@ -56,7 +57,7 @@ def _read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def _commit_stage(path, payload, *, rng=None):
+def _commit_stage(path, payload, *, rng=None, schema=SCHEMA):
     """Publish JSON, optional RNG and their seal in a single directory rename."""
     import torch
     path = Path(path)
@@ -73,16 +74,16 @@ def _commit_stage(path, payload, *, rng=None):
             stream.flush()
             os.fsync(stream.fileno())
         files["rng_after_generation.pt"] = _sha(temporary / "rng_after_generation.pt")
-    _write_json(temporary / "seal.json", {"schema": SCHEMA, "files": files})
+    _write_json(temporary / "seal.json", {"schema": schema, "files": files})
     os.replace(temporary, path)
 
 
-def _read_stage(path, *, with_rng=False):
+def _read_stage(path, *, with_rng=False, schema=SCHEMA):
     import torch
     path = Path(path)
     seal = _read_json(path / "seal.json")
     expected = {"records.json", "rng_after_generation.pt"} if with_rng else {"records.json"}
-    if seal.get("schema") != SCHEMA or set(seal.get("files", {})) != expected:
+    if seal.get("schema") != schema or set(seal.get("files", {})) != expected:
         raise ValueError("Invalid frozen preparation stage seal")
     for name, checksum in seal["files"].items():
         if not (path / name).is_file() or _sha(path / name) != checksum:
@@ -150,9 +151,18 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
         raise ValueError("rollout_batch_size must be positive")
     generation = {"max_new_tokens": args.max_new_tokens, "temperature": args.temperature,
         "top_p": args.top_p, "batch_size": args.rollout_batch_size, "seed": args.seed}
-    plan = {"schema": SCHEMA, "image_count": len(records), "input": str(input_path),
+    span_root = getattr(args, "spancalib_model_root", None)
+    schema = SPAN_SCHEMA if span_root else SCHEMA
+    if span_root:
+        from mvpg_run.claim_feedback.offline_feedback import validate_span_protocol
+        validate_span_protocol(feedback_fn.protocol, span_root)
+        if source_files is None:
+            source_files = [REPO / name for name in _source_hashes()]
+            source_files.extend(REPO / "mvpg_run/claim_feedback" / name for name in (
+                "spancalib_online.py", "spancalib_verifier.py", "offline_feedback.py"))
+    plan = {"schema": schema, "image_count": len(records), "input": str(input_path),
         "input_sha256": _sha(input_path), "model_name": str(Path(args.model_name).resolve()),
-        "verifier_model": str(Path(args.verifier_model).resolve()), "precision": args.precision,
+        "precision": args.precision,
         "generation": generation, "feedback_protocol": copy.deepcopy(feedback_fn.protocol),
         "source_sha256": _source_hashes(source_files),
         "preparation_settings": {name: getattr(args, name, None) for name in (
@@ -161,6 +171,10 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
             "canonicalize_uncertainty", "verifier_max_new_tokens")},
         "source_order": "image_order(image_count, seed, epoch=0)",
         "generator_policy": "original_frozen_base_no_lora_no_optimizer"}
+    if span_root:
+        plan.update(spancalib_model_root=str(Path(span_root).resolve()), feedback_backend="spancalib_dual")
+    else:
+        plan["verifier_model"] = str(Path(args.verifier_model).resolve())
     root.mkdir(parents=True, exist_ok=True)
     plan_path = root / "preparation_plan.json"
     if plan_path.exists():
@@ -214,7 +228,7 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
             generated_path, feedback_path = batch_root / "generated", batch_root / "feedback"
             publish("generation", current_batch=batch_number, batch_count=batch_number)
             if generated_path.exists():
-                generated_payload, rng = _read_stage(generated_path, with_rng=True)
+                generated_payload, rng = _read_stage(generated_path, with_rng=True, schema=schema)
                 if generated_payload.get("source_indices") != indices:
                     raise ValueError("Frozen generation order changed")
                 generated = generated_payload["generated"]
@@ -231,7 +245,7 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
                     if (any(source[key] != row[key] for key in IDENTITY_FIELDS[:3])
                             or "response_ids" not in row or row["claims"]):
                         raise ValueError("Generator changed source identity or failed to preserve exact IDs")
-                _commit_stage(generated_path, {"source_indices": indices, "generated": generated}, rng=rng)
+                _commit_stage(generated_path, {"source_indices": indices, "generated": generated}, rng=rng, schema=schema)
             generated = [validate_record(row) for row in generated]
             if len(generated) != len(sources) or any(
                 any(source[key] != row[key] for key in IDENTITY_FIELDS[:3]) or "response_ids" not in row
@@ -241,7 +255,7 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
             counts["generated_count"] += len(generated)
             publish("generation_frozen")
             if feedback_path.exists():
-                rows, _ = _read_stage(feedback_path)
+                rows, _ = _read_stage(feedback_path, schema=schema)
             else:
                 verified = feedback_fn.feedback_batch(copy.deepcopy(generated))
                 if len(verified) != len(generated):
@@ -255,7 +269,7 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
                     rows.append({"source_index": index, "id": original["id"],
                         "generated": original, "feedback": feedback,
                         "token_alignment": _token_alignment(backend.tokenizer, feedback)})
-                _commit_stage(feedback_path, rows)
+                _commit_stage(feedback_path, rows, schema=schema)
             if len(rows) != len(indices):
                 raise ValueError("Frozen feedback has the wrong number of records")
             for index, original, row in zip(indices, generated, rows):
@@ -302,17 +316,26 @@ def prepare_corpus(backend, feedback_fn, args, *, source_files=None):
 
 
 def main(argv=None):
-    from run.train_faithscore_online import build_parser
+    from run.train_faithscore_online import build_parser, _validate_feedback_args
     from mvpg_run.claim_feedback.backends import LlavaBackend
-    from mvpg_run.claim_feedback.faithscore_runtime import make_feedback
 
     parser = build_parser()
     parser.description = __doc__
     parser.set_defaults(rollout_batch_size=4, decomposition_batch_size=1,
-                        verifier_batch_size=4, canonicalize_uncertainty=True)
+                        verifier_batch_size=None, canonicalize_uncertainty=None,
+                        feedback_routing="split_nll_kl")
     args = parser.parse_args(argv)
+    span = bool(args.spancalib_model_root)
+    if args.verifier_batch_size is None:
+        args.verifier_batch_size = 1 if span else 4
+    if args.canonicalize_uncertainty is None:
+        args.canonicalize_uncertainty = not span
+    try:
+        _validate_feedback_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.student_family != "llava15" or args.share_verifier_backbone or args.verifier_python:
-        parser.error("Offline collection requires separate original LLaVA and FaithScore backbones")
+        parser.error("Offline collection requires separate original LLaVA and frozen feedback backbones")
     if args.resume not in (None, "auto"):
         parser.error("Preparation resume accepts only --resume auto")
     if min(args.rollout_batch_size, args.decomposition_batch_size, args.verifier_batch_size) < 1:
@@ -324,13 +347,26 @@ def main(argv=None):
     root.parent.mkdir(parents=True, exist_ok=True)
     with root.with_name(root.name + ".preparation.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        feedback = make_feedback(args)
-        backend = LlavaBackend(args.model_name, device=args.device, precision=args.precision, train=False)
-        backend.model.eval()
-        backend.model.requires_grad_(False)
-        backend.model.config.use_cache = True
-        backend.model.config.cache_shape = (2048,)
-        manifest = prepare_corpus(backend, feedback, args)
+        worker = None
+        try:
+            if span:
+                from mvpg_run.claim_feedback.spancalib_online import OnlineSpanCalib
+                worker = OnlineSpanCalib(args.spancalib_python, args.spancalib_model_root,
+                    image_root=args.image_root, device=args.verifier_device,
+                    positive_weight=args.positive_weight, negative_weight=args.negative_weight)
+                feedback = worker.__enter__()
+            else:
+                from mvpg_run.claim_feedback.faithscore_runtime import make_feedback
+                feedback = make_feedback(args)
+            backend = LlavaBackend(args.model_name, device=args.device, precision=args.precision, train=False)
+            backend.model.eval()
+            backend.model.requires_grad_(False)
+            backend.model.config.use_cache = True
+            backend.model.config.cache_shape = (2048,)
+            manifest = prepare_corpus(backend, feedback, args)
+        finally:
+            if worker is not None:
+                worker.close()
         print(json.dumps({key: manifest[key] for key in (
             "status", "image_count", "records_file", "records_sha256")}), flush=True)
     return 0

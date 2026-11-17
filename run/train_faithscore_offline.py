@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO))
 
 from run.train_faithscore_online import build_parser as online_parser, make_backend
 from mvpg_run.claim_feedback.offline_feedback import (
-    FrozenCorpus, FrozenFeedback, ReplayBackend, file_sha256,
+    FrozenCorpus, FrozenFeedback, ReplayBackend, file_sha256, SPAN_CORPUS_SCHEMA,
 )
 
 
@@ -28,13 +28,18 @@ def build_parser():
         checkpoint_every=1000, checkpoint_every_attempts=1000, rollout_batch_size=4,
         batch_update_schedule="per_sample_routed", retention_objective="reference_kl",
         feedback_routing="split_nll_kl", positive_objective="nll", optimizer="adamw",
-        lr=0.002, max_update_norm=0.01, decomposition_batch_size=1, verifier_batch_size=4,
-        canonicalize_uncertainty=True, log_every=100, tensorboard=True, audit_loss_change=True)
+        lr=0.002, max_update_norm=0.01, decomposition_batch_size=1, verifier_batch_size=None,
+        canonicalize_uncertainty=None, log_every=100, tensorboard=True, audit_loss_change=True)
     return parser
 
 
 def validate_configuration(args, corpus):
     """Reject silent changes to the online/offline ablation's defining controls."""
+    span = bool(args.spancalib_model_root)
+    if args.verifier_batch_size is None:
+        args.verifier_batch_size = 1 if span else 4
+    if args.canonicalize_uncertainty is None:
+        args.canonicalize_uncertainty = not span
     required = {"student_family": "llava15", "budget_unit": "attempts",
         "rollout_batch_size": 4, "batch_update_schedule": "per_sample_routed",
         "positive_objective": "nll", "feedback_routing": "split_nll_kl",
@@ -51,7 +56,20 @@ def validate_configuration(args, corpus):
     if args.max_attempts <= 0 or args.expected_images <= 0:
         raise ValueError("Offline image and presentation budgets must be positive")
     manifest = corpus.manifest
-    for key in ("model_name", "verifier_model"):
+    if span != (manifest["schema"] == SPAN_CORPUS_SCHEMA):
+        raise ValueError("Offline feedback backend differs from the frozen corpus")
+    if span:
+        from run.train_faithscore_online import _validate_feedback_args
+        _validate_feedback_args(args)
+        if (Path(args.spancalib_model_root).resolve() != Path(manifest["spancalib_model_root"]).resolve()
+                or Path(args.spancalib_python).absolute() != Path(manifest["feedback_protocol"]["worker_python"]).absolute()):
+            raise ValueError("Offline SpanCalib model/runtime provenance differs from the corpus")
+        if any(manifest["feedback_protocol"][key] != getattr(args, key)
+               for key in ("positive_weight", "negative_weight")):
+            raise ValueError("Offline SpanCalib label weights differ from the corpus")
+    elif not args.verifier_model or args.spancalib_python:
+        raise ValueError("Offline FaithScore replay requires its original verifier model identity")
+    for key in (("model_name",) if span else ("model_name", "verifier_model")):
         if Path(getattr(args, key)).resolve() != Path(manifest[key]).resolve():
             raise ValueError(f"Offline {key} differs from the frozen corpus")
     if args.precision != manifest["precision"]:
@@ -70,7 +88,7 @@ def validate_configuration(args, corpus):
 
 def training_configuration(args, corpus):
     configuration = {"model_name": str(Path(args.model_name).resolve()),
-        "precision": args.precision, "verifier_model": str(Path(args.verifier_model).resolve()),
+        "precision": args.precision,
         "input": str(Path(args.input).resolve()), "input_sha256": corpus.input_sha256,
         "gradient_checkpointing": True, "lora_rank": args.lora_rank, "lora_alpha": args.lora_alpha,
         "student_family": args.student_family, "canonicalize_uncertainty": args.canonicalize_uncertainty,
@@ -83,12 +101,19 @@ def training_configuration(args, corpus):
         "fresh_rollouts": args.expected_images, "offline_feedback": corpus.provenance,
         "reference_model": str(Path(args.model_name).resolve()),
         "reference_execution": "same_student_backbone_with_lora_disabled"}
+    if args.spancalib_model_root:
+        configuration.update(span_feedback=corpus.manifest["feedback_protocol"],
+            verifier_execution="offline_frozen_spancalib_replay_v1")
+    else:
+        configuration["verifier_model"] = str(Path(args.verifier_model).resolve())
     source_files = [Path(__file__), REPO / "run/train_faithscore_online.py",
         REPO / "mvpg_run/llava_inference.py", *[
             REPO / "mvpg_run/claim_feedback" / name for name in (
                 "offline_feedback.py", "online_training.py", "optimization.py", "backends.py",
                 "data.py", "metrics.py", "routing_windows.py", "training_diagnostics.py",
                 "checkpointing.py", "training.py")]]
+    if args.spancalib_model_root:
+        source_files.append(REPO / "mvpg_run/claim_feedback/spancalib_verifier.py")
     configuration["source_sha256"] = {
         str(path.relative_to(REPO)): file_sha256(path) for path in source_files}
     return configuration
