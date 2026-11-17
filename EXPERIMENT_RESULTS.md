@@ -2,6 +2,8 @@
 
 本表仅收录本项目已完成的本地实验评估，保留历次结果；不混入参考论文原报，也不收录仅完成训练的记录。
 
+运行中实验（未纳入下方成绩表）：[SpanCalib 双路三底模替换实验](docs/spancalib_dual_experiment.md)，2026-11-17 启动。LLaVA-7B、LLaVA-13B、Qwen2.5-VL-7B 各训练两轮并评估两轮检查点；统一输出到 `/root/autodl-tmp/output/spancalib_dual_3models_20261117`。每百次推理和每百次实际更新分别记录分流比例、长度与损失。
+
 完整归档见 [2026-11-13 方法结果汇总](../../paper/our_results_20261113/README.md)，包含三个底模的主结果、历史探索、训练曲线、Excel及可追溯来源。
 
 2026-11-13 补齐当前 LLaVA-7B 训练的 1000—10000 次推理共 10 个整千节点；其中 5000/10000 复用既有完整逐轮评估，新增评估 8 个节点。独立保存 [检查点 Excel](../../paper/our_results_20261113/checkpoint_sweep_llava7b/results.xlsx) 与 [成绩及长度曲线](../../paper/our_results_20261113/checkpoint_sweep_llava7b/checkpoint_results.md)，所有节点沿用 DeepSeek 的 MMHal/QA90 和本地词表 ObjectHal 协议。

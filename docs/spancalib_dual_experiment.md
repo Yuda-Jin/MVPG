@@ -2,6 +2,20 @@
 
 日期：2026-11-17。代码分支：`codex/spancalib-dual-routedkl`。
 
+已按后续要求扩展至 **LLaVA-1.5-7B、LLaVA-1.5-13B、Qwen2.5-VL-7B**，每个模型均训练 2 epoch 并评估第 5000/10000 次推理检查点。下文固定设置以 7B 为示例；另两组复用各自原有纯 KL 控制实验的零更新适配器、模型处理器和环境，不混用底模或初始化。
+
+独立总目录：`/root/autodl-tmp/output/spancalib_dual_3models_20261117`，包含 `llava7b/`、`llava13b/`、`qwen25vl7b/`。已运行的 7B 用目录链接纳入，避免迁移运行中的文件或改变检查点绝对路径。总队列依次完成各模型训练和两个 epoch 评估，再启动下一模型；不同时占用 GPU。
+
+总队列入口：`run/run_spancalib_three_models.py`；13B/Qwen 监督入口：`run/run_spancalib_model_ablation.py`。总目录 `results.csv`、`results.json` 只汇总本轮六个节点成绩，未完成的节点不会虚填。
+
+## 每百次统计口径
+
+每个模型的 `training_reports/` 每 30 秒刷新，输出 `summary.md`、`summary.json`、`inference_windows.csv` 和 `optimizer_windows.csv`。
+
+- **每 100 次图片推理**：纠错更新、KL 更新、跳过三者以窗口内实际图片数为共同分母；末尾不足 100 的窗口注明未满。
+- **每 100 次实际优化更新**：纠错和 KL 以更新次数为分母；另列期间处理图片数、跳过数及跳过数/图片数。跳过不产生优化器更新，不能直接与前两者共用 100 更新这个分母。
+- 附带生成长度、损失统计及跳过原因；原始 `steps.jsonl`、`metrics.jsonl` 和 trainer 的百次推理窗口全部保留。反馈分流比例不等同真实幻觉率。
+
 对照为 `per_sample_purekl_coco7b_2epoch_20261111`。本实验从相同原始 LLaVA-1.5-7B 和零更新 LoRA 初始化，保留 COCO 5000 图清单、两轮训练预算、优化配置与评估协议，仅替换反馈模块。旧 SpanCalib 暂停实验和已有分支均保留，不接续其已训练权重。
 
 ## 反馈与更新
