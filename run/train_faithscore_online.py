@@ -21,7 +21,11 @@ def build_parser():
     parser.add_argument("--qwen-max-pixels", type=int)
     parser.add_argument("--qwen-attention-implementation", choices=("sdpa", "eager"), default="sdpa")
     parser.add_argument("--verifier-python", help="Run the unchanged LLaVA FaithScore verifier in its existing Python environment")
-    parser.add_argument("--verifier-model", required=True)
+    parser.add_argument("--verifier-model")
+    parser.add_argument("--spancalib-model-root", type=Path,
+                        help="Use frozen local SpanCalib dual-branch direct span feedback instead of FaithScore")
+    parser.add_argument("--spancalib-python", type=Path,
+                        help="Python environment containing the released SpanCalib models' runtime")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--verifier-device", default="cuda")
     parser.add_argument("--share-verifier-backbone", action="store_true",
@@ -183,6 +187,23 @@ def _validate_shared_verifier_args(args):
         raise ValueError("shared verifier requires the same student and verifier device")
 
 
+def _validate_feedback_args(args):
+    """Keep direct local span feedback separate from the FaithScore API path."""
+    if args.spancalib_model_root:
+        if not args.spancalib_python or args.feedback_routing != "split_nll_kl":
+            raise ValueError("SpanCalib requires --spancalib-python and --feedback-routing split_nll_kl")
+        if args.verifier_model or args.verifier_python or args.share_verifier_backbone:
+            raise ValueError("SpanCalib cannot be combined with a FaithScore verifier")
+        if args.decomposer_model or args.canonicalize_uncertainty or args.decomposition_batch_size != 1:
+            raise ValueError("SpanCalib reads original answers directly and does not use claim decomposition")
+        if args.verifier_batch_size != 1:
+            raise ValueError("SpanCalib currently verifies whole answers sequentially; use --verifier-batch-size 1")
+    elif args.spancalib_python:
+        raise ValueError("--spancalib-python requires --spancalib-model-root")
+    elif not args.verifier_model:
+        raise ValueError("FaithScore requires --verifier-model")
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -193,6 +214,7 @@ def main(argv=None):
     if args.batch_update_schedule in ("split_routed", "per_sample_routed") and args.rollout_batch_size < 2:
         parser.error(f"{args.batch_update_schedule} requires a rollout batch size of at least two")
     try:
+        _validate_feedback_args(args)
         _validate_shared_verifier_args(args)
     except ValueError as exc:
         parser.error(str(exc))
@@ -204,7 +226,6 @@ def main(argv=None):
     from mvpg_run.claim_feedback.data import read_jsonl
     from mvpg_run.claim_feedback.online_training import train_online
     from mvpg_run.claim_feedback.training import seed_everything
-    from mvpg_run.claim_feedback.faithscore_runtime import make_feedback
     raw = list(read_jsonl(args.input, validate=False))
     if len(raw) != args.expected_images or len({r["image"] for r in raw}) != len(raw):
         raise ValueError("Expected the configured number of unique training images")
@@ -214,8 +235,17 @@ def main(argv=None):
                 "response": "", "claims": [], "metadata": r.get("metadata", {})} for r in raw]
     seed_everything(args.seed)
     verifier_process = None
+    span_process = None
     try:
-        if args.verifier_python:
+        if args.spancalib_model_root:
+            from mvpg_run.claim_feedback.spancalib_online import OnlineSpanCalib
+            span_process = OnlineSpanCalib(args.spancalib_python, args.spancalib_model_root,
+                image_root=args.image_root, device=args.verifier_device,
+                positive_weight=args.positive_weight, negative_weight=args.negative_weight)
+            feedback = span_process.__enter__()
+            backend = make_backend(args)
+        elif args.verifier_python:
+            from mvpg_run.claim_feedback.faithscore_runtime import make_feedback
             from mvpg_run.claim_feedback.faithscore_worker import FaithScoreVerifierProcess
             verifier_process = FaithScoreVerifierProcess(args.verifier_model,
                 python_executable=args.verifier_python, device=args.verifier_device,
@@ -226,19 +256,26 @@ def main(argv=None):
             feedback = make_feedback(args, verifier=verifier_process)
             backend = make_backend(args)
         elif args.share_verifier_backbone:
+            from mvpg_run.claim_feedback.faithscore_runtime import make_feedback
             from mvpg_run.claim_feedback.faithscore_verifier import FaithScoreVerifier
             backend = make_backend(args)
             verifier = FaithScoreVerifier.from_backend(backend, model_name=args.verifier_model,
                 max_new_tokens=args.verifier_max_new_tokens)
             feedback = make_feedback(args, verifier=verifier)
         else:
+            from mvpg_run.claim_feedback.faithscore_runtime import make_feedback
             feedback = make_feedback(args)
             backend = make_backend(args)
         configuration = {"model_name": str(Path(args.model_name).resolve()),
-            "precision": args.precision, "verifier_model": str(Path(args.verifier_model).resolve()),
+            "precision": args.precision,
             "input": str(Path(args.input).resolve()),
             "input_sha256": hashlib.sha256(Path(args.input).read_bytes()).hexdigest(),
             "gradient_checkpointing": True, "lora_rank": args.lora_rank, "lora_alpha": args.lora_alpha}
+        if args.spancalib_model_root:
+            configuration.update(span_feedback=feedback.configuration,
+                verifier_execution="independent_local_spancalib_dual_worker_v1")
+        else:
+            configuration["verifier_model"] = str(Path(args.verifier_model).resolve())
         if args.student_family != "llava15":
             configuration.update(student_family=args.student_family, qwen_processor=backend.processor_config,
                 student_runtime=backend.runtime_versions,
@@ -270,6 +307,9 @@ def main(argv=None):
             REPO / "mvpg_run/llava_inference.py"]
         if args.student_family == "qwen25_vl":
             source_files.append(REPO / "mvpg_run/claim_feedback/qwen_backend.py")
+        if args.spancalib_model_root:
+            source_files += [REPO / "mvpg_run/claim_feedback/spancalib_online.py",
+                             REPO / "mvpg_run/claim_feedback/spancalib_verifier.py"]
         if args.verifier_python:
             source_files += [REPO / "mvpg_run/claim_feedback/faithscore_worker.py",
                              REPO / "run/faithscore_verifier_worker.py"]
@@ -303,6 +343,8 @@ def main(argv=None):
         print(json.dumps(result, ensure_ascii=False), flush=True)
         return 0
     finally:
+        if span_process is not None:
+            span_process.close()
         if verifier_process is not None:
             verifier_process.close()
 
