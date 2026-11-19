@@ -1,5 +1,9 @@
 # 项目实验结果
 
+2026-11-19 15:51（北京时间）：按用户授权修复离线 Qwen 评估入口并恢复两轮评估。旧入口未从已封存、哈希核验通过的训练计划读取 Qwen 模型元数据，误走 LLaVA 生成入口。隔离修复副本只替换 `run/evaluate_checkpoint.py`；预检确认两个确切 epoch 检查点的全部 10 条生成命令均使用 Qwen 原生入口。训练、权重、提示词、解码参数及评分规则未改；旧失败目录完整保存在 `qwen25vl7b/evaluation_repair_20261119/failed_epoch_evaluation`。恢复程序已开始第 1 轮生成，随后自动执行第 2 轮，尚无完整 Qwen 成绩。修复证据已下载至 `output/faithscore_offline_3models_20261117/qwen25vl7b/evaluation_repair_20261119/repair_evidence.zip`。
+
+2026-11-19 13:23（北京时间）：离线13B两轮评估完成，22个阶段与两个权重哈希核验通过，完整输出已下载至 `output/faithscore_offline_3models_20261117/monitor/llava13b_eval_completed_20261119.zip`。E2：AMBER CHAIR/Cover/Hal/Cog=3.1/42.4/11.0/0.9；MMHal Score/HalRate=2.4479/40.625%；ObjectHal CHAIRs/CHAIRi=9.67/3.73；POPE Acc/Pre=64.50%/59.94%；QA90=51.4。离线Qwen仍受评估入口错误阻塞。在线梯度消融7B运行至2348次推理、2144次更新（892纠错、1252KL）、204跳过；另外两个底模待排队。
+
 2026-11-19：新增独立在线“梯度消融”，LLaVA-7B/13B与Qwen2.5-VL-7B，使用原在线配置、5000张图、两轮10000次推理，仅评估第5000次节点。混合样本以fixed模式直接优化正NLL−负NLL，全正纯KL不变。输出 `/root/autodl-tmp/output/gradient_ablation_online_3models_20261119`；分支 `codex/gradient-ablation-online-three-models`。启动前18项优化器检查通过，后台执行每底模8条验证后再从零更新初始化开始正式训练。尚无该消融成绩，不能混入离线实验或主结果。
 
 2026-11-19 07:16（北京时间）：Qwen 离线评估两次自动尝试均在生成前失败，尚无 benchmark 分数。具体错误：评估调用 LLaVA `model_vqa.py`，在 Qwen 环境触发 `ValueError: 'llava' is already used by a Transformers config`；需要修正模型专用生成入口，不能靠重复启动或修改评分规则处理。失败证据：`output/faithscore_offline_3models_20261117/monitor/qwen_eval_failure_20261118T2316.zip`。13B 第2轮独立评估仍在运行（AMBER 128/1004）；MMHal 已保留94/96条有效评分，剩余格式失败等待现有重试。训练与数据均未修改。
