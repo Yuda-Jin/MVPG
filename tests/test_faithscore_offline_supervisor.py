@@ -80,6 +80,104 @@ def test_pilot_memory_only_raises_reservation_and_keeps_six_gib_margin():
     assert driver.reservation('llava7b','dataset',state) == 0
 
 
+def test_completed_model_evaluates_while_other_models_train(tmp_path):
+    for phase in driver.PHASES[:driver.PHASES.index('report')]:
+        driver.dump(tmp_path/'llava7b/phase_results'/(phase+'.json'), {'status':'completed'})
+    assert driver.pending_phase(tmp_path, 'llava7b') == 'report'
+    driver.dump(tmp_path/'llava7b/phase_results/report.json', {'status':'completed'})
+    phase = driver.pending_phase(tmp_path, 'llava7b')
+    assert phase == 'evaluate'
+    active = {'llava13b': {'phase':'train', 'reserved_mib':34*1024},
+              'qwen25vl7b': {'phase':'train', 'reserved_mib':24*1024}}
+    assert driver.phase_ready('llava7b', phase, active, all_pilots=True)
+    reserve = driver.reservation('llava7b', phase, {})
+    assert reserve == 24*1024
+    used = sum(item['reserved_mib'] for item in active.values())
+    assert driver.admissible(reserve, used, {'total_mib':97887, 'free_mib':50*1024})
+    # Actual free memory and existing reservations independently constrain launch.
+    assert not driver.admissible(reserve, used, {'total_mib':97887, 'free_mib':31*1024})
+    assert not driver.admissible(reserve, 67*1024, {'total_mib':97887, 'free_mib':60*1024})
+
+
+def test_evaluation_does_not_block_other_ready_phases():
+    active = {'llava7b': {'phase':'evaluate', 'reserved_mib':24*1024}}
+    assert driver.phase_ready('llava13b', 'evaluate', active, all_pilots=True)
+    assert driver.phase_ready('qwen25vl7b', 'train', active, all_pilots=True)
+    assert not driver.phase_ready('llava7b', 'evaluate', active, all_pilots=True)
+    assert not driver.phase_ready('qwen25vl7b', None, active, all_pilots=True)
+    assert not driver.phase_ready('qwen25vl7b', 'pilot_corpus', active, all_pilots=False)
+    assert not driver.phase_ready('qwen25vl7b', 'train', {}, all_pilots=False)
+    assert driver.phase_ready('qwen25vl7b', 'pilot_corpus', {}, all_pilots=False)
+
+
+@pytest.mark.parametrize('key,floor', [('llava7b',24), ('llava13b',36), ('qwen25vl7b',28)])
+def test_explicit_evaluation_reservation_includes_pilot_floor(key, floor):
+    assert driver.reservation(key, 'evaluate', {}) == floor*1024
+    state = {'pilot_peak_mib': {key: {'training':40*1024}}}
+    assert driver.reservation(key, 'evaluate', state) == 46*1024
+
+
+def test_evaluation_uses_wrapper_without_changing_benchmark_arguments(tmp_path):
+    directory = tmp_path/'llava7b'
+    driver.dump(directory/'experiment_protocol.json', {'common_arguments':[]})
+    command = driver.phase_command(tmp_path, 'llava7b', 'evaluate')
+    assert Path(command[2]).name == 'evaluate_faithscore_parallel.py'
+    assert command[3:] == ['--training-root',str(directory), '--source',str(directory/'source'),
+                          '--queue-root',str(tmp_path), '--model-key','llava7b']
+
+
+def test_scheduling_amendment_checks_code_and_preserves_sealed_settings(tmp_path, monkeypatch):
+    supervisor = tmp_path/'run_faithscore_offline_three_models.py'
+    supervisor.write_text('new supervisor')
+    wrapper = tmp_path/'evaluate_faithscore_parallel.py'
+    wrapper.write_text('wrapper')
+    monkeypatch.setattr(driver, '__file__', str(supervisor))
+    amendment = {'schema':driver.AMENDMENT_SCHEMA, 'policy':driver.EVALUATION_POLICY,
+                 'original_supervisor_sha256':'old', 'updated_supervisor_sha256':driver.sha(supervisor),
+                 'wrapper_sha256':driver.sha(wrapper)}
+    for key in driver.MODELS:
+        driver.dump(tmp_path/key/'experiment_protocol.json',
+                    {'supervisor_sha256':'old', 'evaluation_schedule':driver.LEGACY_EVALUATION_POLICY})
+    driver.dump(tmp_path/'scheduling_amendment.json', amendment)
+    assert driver.scheduling_amendment(tmp_path) == amendment
+    expected = {'supervisor_sha256':driver.sha(supervisor), 'lr':.002, 'evaluator_sha256':'eval-old'}
+    sealed = dict(expected, supervisor_sha256='old')
+    assert driver.seal_matches(expected, sealed, amendment)
+    assert not driver.seal_matches(expected, sealed)
+    assert not driver.seal_matches(expected, dict(sealed, lr=.003), amendment)
+    assert not driver.seal_matches(expected, dict(sealed, evaluator_sha256='eval-new'), amendment)
+    driver.dump(tmp_path/'llava13b/experiment_protocol.json',
+                {'supervisor_sha256':'unexpected', 'evaluation_schedule':driver.LEGACY_EVALUATION_POLICY})
+    with pytest.raises(RuntimeError, match='original sealed protocol'):
+        driver.scheduling_amendment(tmp_path)
+
+
+@pytest.mark.parametrize('changed', ['wrapper', 'supervisor'])
+def test_scheduling_amendment_rejects_changed_runtime_files(tmp_path, monkeypatch, changed):
+    supervisor = tmp_path/'run_faithscore_offline_three_models.py'
+    supervisor.write_text('new supervisor')
+    wrapper = tmp_path/'evaluate_faithscore_parallel.py'
+    wrapper.write_text('wrapper')
+    monkeypatch.setattr(driver, '__file__', str(supervisor))
+    amendment = {'schema':driver.AMENDMENT_SCHEMA, 'policy':driver.EVALUATION_POLICY,
+                 'original_supervisor_sha256':'old', 'updated_supervisor_sha256':driver.sha(supervisor),
+                 'wrapper_sha256':driver.sha(wrapper)}
+    driver.dump(tmp_path/'scheduling_amendment.json', amendment)
+    (wrapper if changed == 'wrapper' else supervisor).write_text('changed')
+    with pytest.raises(RuntimeError, match='does not match'):
+        driver.scheduling_amendment(tmp_path)
+
+
+def test_fresh_protocol_binds_wrapper_without_amending_historical_seals(tmp_path, monkeypatch):
+    monkeypatch.setattr(driver, '__file__', str(tmp_path/'run_faithscore_offline_three_models.py'))
+    with pytest.raises(RuntimeError, match='wrapper is missing'):
+        driver.evaluation_wrapper_metadata()
+    wrapper = tmp_path/'evaluate_faithscore_parallel.py'
+    wrapper.write_text('wrapper')
+    assert driver.evaluation_wrapper_metadata() == {'evaluation_wrapper_sha256':driver.sha(wrapper)}
+    assert driver.evaluation_wrapper_metadata({'original_supervisor_sha256':'old'}) == {}
+
+
 def test_phase_failure_is_never_silently_rerun(tmp_path):
     driver.dump(tmp_path/'llava7b/phase_results/pilot_corpus.json',{'status':'failed'})
     with pytest.raises(RuntimeError,match='failed'):

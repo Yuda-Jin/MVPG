@@ -1,8 +1,26 @@
 # 项目实验结果
 
+2026-11-19 07:16（北京时间）：Qwen 离线评估两次自动尝试均在生成前失败，尚无 benchmark 分数。具体错误：评估调用 LLaVA `model_vqa.py`，在 Qwen 环境触发 `ValueError: 'llava' is already used by a Transformers config`；需要修正模型专用生成入口，不能靠重复启动或修改评分规则处理。失败证据：`output/faithscore_offline_3models_20261117/monitor/qwen_eval_failure_20261118T2316.zip`。13B 第2轮独立评估仍在运行（AMBER 128/1004）；MMHal 已保留94/96条有效评分，剩余格式失败等待现有重试。训练与数据均未修改。
+
+2026-11-19 06:16（北京时间）：三底模离线训练均完成。Qwen 完成 10000 次呈现、9256 次更新（7762 次纠错、1494 次纯 KL）、744 次跳过。调度器在 Qwen 训练进程退出时发生 PID 身份检查异常；保留证据后重启未修改的调度程序，Qwen 第1轮评估已启动，与 13B 第2轮评估并行，未重跑训练。13B 第1轮全部 11 阶段完成：AMBER CHAIR/Cover/Hal/Cog=3.3/45.6/13.3/0.9；MMHal Score/HalRate=2.9271/37.5%；ObjectHal CHAIRs/CHAIRi=10.0/3.63；POPE Acc/Pre=81.00%/88.37%；QA90=56.9。结果及恢复证据保存于独立离线实验目录，尚待全部评估完成后统一比较。
+
+2026-11-19 00:03（北京时间）：LLaVA-13B 离线两轮训练完成，10000 次固定样本呈现中纠错 7750 次、纯 KL 2041 次、跳过 209 次；两轮检查点及权重哈希已核验。训练日志和百次窗口已下载到独立实验目录，首轮评估已自动启动，与 Qwen 训练并行，尚无完整 13B benchmark 成绩。
+
+2026-11-18 23:03（北京时间）：LLaVA-7B 离线训练及两轮评估全部完成，22/22 阶段与结果哈希核验通过。第2轮 QA90 53.8、MMHal 2.4792、POPE 准确率 70.20%，回答仍存在严重重复。两轮完整对照和长度诊断见[离线实验独立表](output/faithscore_offline_3models_20261117/offline_epoch_comparison.md)。13B、Qwen 继续训练，未改训练或评分配置。
+
 本表仅收录本项目已完成的本地实验评估，保留历次结果；不混入参考论文原报，也不收录仅完成训练的记录。
 
 运行中实验（未纳入下方成绩表）：[三底模 FaithScore 离线实验](docs/faithscore_offline_three_models.md)，2026-11-17 启动。LLaVA-7B、LLaVA-13B、Qwen2.5-VL-7B 分别用原始冻结底模生成同一批 5000 图的回答，使用 DeepSeek 拆声明、FaithScore-13B 核验并冻结各自 token 标记，再各回放两轮。有效回答逐条纠错或纯 KL，保留每百次呈现/实际更新窗口及 loss；自动评估六个 epoch 检查点。独立总目录 `/root/autodl-tmp/output/faithscore_offline_3models_20261117`，按显存预算并发制作和训练，不复制图片文件。
+
+2026-11-18 10:00（北京时间）核验：上述 FaithScore 离线实验的 LLaVA-7B 已完成两轮、10000 次固定样本呈现，纠错 7740 次、纯 KL 1978 次、跳过 282 次。第 5000/10000 次呈现的检查点分别为 `checkpoint-004859-attempt-00005000` / `checkpoint-009718-attempt-00010000`，身份及权重校验已归档。[完整训练窗口及 loss](output/faithscore_offline_3models_20261117/llava7b/training_reports/summary.md)已下载；评估仍在队列中，尚无本轮 benchmark 成绩。LLaVA-13B 已开始训练，Qwen 正在制作数据；固定语料分流比例不能用于判断学生幻觉改善。
+
+2026-11-18 13:39（北京时间）按用户要求启用按显存预算并行评估：LLaVA-7B 第 1 轮检查点评估已启动，与 LLaVA-13B、Qwen 训练并行。后续每个模型完成自己的两轮训练与报告即可自动评估两个 epoch，不再等待全部模型训练结束；至少预留 8 GiB 显存。原训练进程持续运行，原始封存协议未改写，调度补充记录见实验总目录 `scheduling_amendment.json`。
+
+2026-11-18 14:06（北京时间）检查：LLaVA-7B 第 1 轮的 QA90、POPE 已完成，AMBER 正在生成；MMHal 已生成 96 条回答，但第 7 条的 DeepSeek 评分连续未通过唯一 `Rating: 0..6` 解析校验，当前只保存 6 条有效评分，不能汇报 MMHal 汇总分。现有监督程序将在其他项目结束后自动重试失败阶段；没有更改评分规则或重复启动评估。[失败诊断与现场文件](output/faithscore_offline_3models_20261117/monitor/mmhal_epoch01_failure_20261118T0606.zip)已下载。13B、Qwen 训练仍在推进。
+
+2026-11-18 18:11（北京时间）更新：LLaVA-7B 离线第 1 轮已完成全部 11 个评估阶段，MMHal 原规则续跑恢复至 96/96，第 2 轮评估已启动。与同样 5000 次样本预算的在线对照相比，QA90 为 54.4（在线 79.0），MMHal 为 2.7396（在线 2.9375），AMBER CHAIR 为 3.2（在线 2.1）。AMBER 回答平均长度 808.40 词，但 Cover 44.5 未超过在线 44.9；回答含大量重复，不能将变长解释为覆盖率改善。完整 11 项指标、长度、检查点身份和重试说明单独保存于[离线实验对照表](output/faithscore_offline_3models_20261117/offline_epoch_comparison.md)，不混入下方在线成绩表。评分规则、训练参数及既有 13B/Qwen 训练进程均保持不变。
+
+训练诊断提示分布漂移：LLaVA-7B 首/末百次呈现中，纠错分支正 token NLL 均值由 0.746 升至 16.104，全正分支未加权 reference KL 均值由 0.000492 升至 10.257。两个窗口并非同一批图片；这些是固定语料训练诊断，不能直接等同于通用能力退化或幻觉率变化，须结合独立 benchmark。
 
 已按用户指示停止、保留记录：[SpanCalib 在线实验](docs/spancalib_dual_experiment.md)和[SpanCalib 离线实验](docs/spancalib_offline_experiment.md)。2026-11-17 的检查发现在线最近 100 条（1629—1728）有 99 条重复句并达到 256 token 上限，99 条跳过，其中 98 条 SpanCalib 判别输出截断；此为生成/核验异常，不能解释为幻觉率下降。两项进程均已停止，旧目录、分支和检查点保留。诊断存于 [检查记录](output/spancalib_monitor_20261117/online_repetition_diagnostic_20261117T1252Z.json)。新 FaithScore 离线实验不继承 SpanCalib 标注或更新权重。
 

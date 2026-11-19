@@ -1,7 +1,7 @@
 """Frozen FaithScore datasets and two replay epochs, with a memory-budgeted queue.
 
-The three pilots run serially. Formal collection and replay may overlap within
-GPU reservations; benchmark evaluation starts after all training and runs alone.
+The three pilots run serially. Formal collection, replay, and evaluation may
+overlap within GPU reservations. Each model evaluates after its own training.
 Each phase has its own lock and durable result, so a restarted queue adopts live
 children instead of launching duplicate training.
 """
@@ -25,19 +25,22 @@ PYTHON = '/root/miniconda3/envs/mvpg/bin/python'
 QWEN_PYTHON = '/root/autodl-tmp/envs/mvpg-qwen-release/bin/python'
 PHASES = ('pilot_corpus', 'pilot_train', 'corpus', 'dataset', 'train', 'report', 'evaluate')
 PILOT_IMAGES = 24
+EVALUATION_POLICY = 'per_model_training_complete_memory_budgeted_evaluation'
+AMENDMENT_SCHEMA = 'mvpg_faithscore_parallel_evaluation_amendment_v1'
+LEGACY_EVALUATION_POLICY = 'all_training_completed_then_serial_evaluation'
 MODELS = {
     'llava7b': {'control': 'per_sample_purekl_coco7b_2epoch_20261111',
         'python': PYTHON, 'family': 'llava15', 'label': 'LLaVA-7B', 'schema_model': 'llava7b',
         'initial_sha': '5000088e235c361fa871975f2adfcae8b7fe1cf20f05ed07dc070ae3ded8e464',
-        'collection_gib': 48, 'training_gib': 20},
+        'collection_gib': 48, 'training_gib': 20, 'evaluation_gib': 24},
     'llava13b': {'control': 'per_sample_purekl_coco13b_2epoch_20261110',
         'python': PYTHON, 'family': 'llava15', 'label': 'LLaVA-13B', 'schema_model': '13b',
         'initial_sha': '7c8e00afdb0807cd5c2a6f3798bd24d8aabcbd8c5574830498c4833a0fcc390d',
-        'collection_gib': 62, 'training_gib': 34},
+        'collection_gib': 62, 'training_gib': 34, 'evaluation_gib': 36},
     'qwen25vl7b': {'control': 'per_sample_purekl_coco_qwen25vl7b_2epoch_20261111',
         'python': QWEN_PYTHON, 'family': 'qwen25_vl', 'label': 'Qwen2.5-VL-7B', 'schema_model': 'qwen25vl7b',
         'initial_sha': '69dec06557c493a40ccdc2bbdc0a33833e069c94a5bc7d8ac3b73995882a19b7',
-        'collection_gib': 50, 'training_gib': 24},
+        'collection_gib': 50, 'training_gib': 24, 'evaluation_gib': 28},
 }
 
 
@@ -176,8 +179,9 @@ def phase_command(root, key, phase):
         return [python, '-u', 'run/summarize_spancalib_training.py',
             '--train-dir', str(directory / 'train'), '--output-dir', str(directory / 'training_reports')]
     if phase == 'evaluate':
-        return [python, '-u', str(directory / 'evaluate_epochs.py'),
-            '--training-root', str(directory), '--source', str(directory / 'source')]
+        return [python, '-u', str(Path(__file__).with_name('evaluate_faithscore_parallel.py').resolve()),
+            '--training-root', str(directory), '--source', str(directory / 'source'),
+            '--queue-root', str(root), '--model-key', key]
     raise ValueError('Unknown phase')
 
 
@@ -343,9 +347,13 @@ def gpu_memory():
 def reservation(key, phase, state):
     if phase in {'dataset','report'}:
         return 0
-    kind = 'collection' if phase in {'pilot_corpus','corpus'} else 'training'
+    kind = ('collection' if phase in {'pilot_corpus','corpus'}
+            else 'evaluation' if phase == 'evaluate' else 'training')
     base = MODELS[key][kind + '_gib'] * 1024
-    measured = state.get('pilot_peak_mib',{}).get(key,{}).get(kind)
+    # Training pilot peaks are a conservative additional floor for inference;
+    # evaluator-specific floors also cover longer benchmark answers.
+    measured_kind = 'training' if kind == 'evaluation' else kind
+    measured = state.get('pilot_peak_mib',{}).get(key,{}).get(measured_kind)
     return max(base, math.ceil(measured + 6*1024)) if measured else base
 
 
@@ -354,8 +362,60 @@ def admissible(required, active_reserved, gpu, *, margin_mib=8*1024):
                             and gpu['free_mib'] >= required + margin_mib)
 
 
+def phase_ready(key, phase, active, *, all_pilots):
+    """Apply pilot serialization and per-model exclusion, without a global eval gate.
+
+    ``phase`` must come from pending_phase, which enforces each model's durable
+    collection -> training -> report -> evaluation prerequisites.
+    """
+    if phase is None or key in active:
+        return False
+    return all_pilots or (not active and phase in {'pilot_corpus', 'pilot_train'})
+
+
+def scheduling_amendment(root):
+    """Validate an explicit scheduling-only migration of an existing sealed run."""
+    path = root / 'scheduling_amendment.json'
+    if not path.is_file():
+        return None
+    amendment = json_read(path)
+    require(amendment.get('schema') == AMENDMENT_SCHEMA
+            and amendment.get('policy') == EVALUATION_POLICY,
+            'Unsupported scheduling amendment')
+    require(amendment.get('updated_supervisor_sha256') == sha(Path(__file__)),
+            'Scheduling amendment does not match the running supervisor')
+    wrapper = Path(__file__).with_name('evaluate_faithscore_parallel.py')
+    require(wrapper.is_file() and amendment.get('wrapper_sha256') == sha(wrapper),
+            'Scheduling amendment does not match the evaluation wrapper')
+    for key in MODELS:
+        protocol = json_read(root / key / 'experiment_protocol.json')
+        require(protocol.get('supervisor_sha256') == amendment.get('original_supervisor_sha256')
+                and protocol.get('evaluation_schedule') == LEGACY_EVALUATION_POLICY,
+                'Scheduling amendment does not match the original sealed protocol: ' + key)
+    return amendment
+
+
+def seal_matches(protocol, sealed, amendment=None):
+    """Compare every sealed value; only an approved supervisor hash may differ."""
+    expected = dict(protocol)
+    if amendment is not None:
+        expected['supervisor_sha256'] = amendment['original_supervisor_sha256']
+    return sealed == expected
+
+
+def evaluation_wrapper_metadata(amendment=None):
+    # Existing seals remain byte-for-byte historical; their amendment binds the
+    # wrapper. Fresh seals must bind it directly for subsequent safe resumes.
+    if amendment is not None:
+        return {}
+    wrapper = Path(__file__).with_name('evaluate_faithscore_parallel.py')
+    require(wrapper.is_file(), 'Parallel evaluation wrapper is missing')
+    return {'evaluation_wrapper_sha256': sha(wrapper)}
+
+
 def seal(root):
     require(sha(DATA) == DATA_SHA, 'COCO5000 manifest differs from the matched controls')
+    amendment = scheduling_amendment(root)
     for key, profile in MODELS.items():
         directory, control = root / key, CONTROL / profile['control']
         directory.mkdir(exist_ok=True)
@@ -400,12 +460,14 @@ def seal(root):
             'source_sha256':{str(p.relative_to(source)):sha(p) for p in sorted(source.rglob('*.py')) if '__pycache__' not in p.parts},
             'preserved_control_core_sha256':preserved,'evaluator_sha256':sha(eval_path),
             'control_evaluator_sha256':sha(control/'evaluate_epochs.py'),'supervisor_sha256':sha(Path(__file__)),
-            'parallel_reservation_gib':{kind:profile[kind+'_gib'] for kind in ('collection','training')},
+            'parallel_reservation_gib':{kind:profile[kind+'_gib'] for kind in
+                                       (('collection','training') if amendment else ('collection','training','evaluation'))},
             'gpu_margin_gib':8,'pilot_reservation_adjustment':'max(configured_floor, observed_serial_peak_plus_6GiB)',
-            'evaluation_schedule':'all_training_completed_then_serial_evaluation'}
+            'evaluation_schedule':LEGACY_EVALUATION_POLICY if amendment else EVALUATION_POLICY}
+        protocol.update(evaluation_wrapper_metadata(amendment))
         p=directory/'experiment_protocol.json'
         if p.exists():
-            require(json_read(p)==protocol,'Sealed experiment changed; refusing resume')
+            require(seal_matches(protocol, json_read(p), amendment), 'Sealed experiment changed; refusing resume')
         else:
             dump(p,protocol)
 
@@ -470,14 +532,7 @@ def run_queue(root):
                     if key in state['active']:
                         continue
                     phase=pending_phase(root,key)
-                    if phase is None:
-                        continue
-                    if not all_pilots:
-                        if state['active'] or phase not in {'pilot_corpus','pilot_train'}:
-                            continue
-                    if phase=='evaluate' and (not all_reports or state['active']):
-                        continue
-                    if any(item['phase']=='evaluate' for item in state['active'].values()):
+                    if not phase_ready(key, phase, state['active'], all_pilots=all_pilots):
                         continue
                     reserve=reservation(key,phase,state)
                     used=sum(item['reserved_mib'] for item in state['active'].values())
@@ -495,7 +550,9 @@ def run_queue(root):
                     dump(path,state)
                 done=all(completed(root,k,'evaluate') for k in MODELS) if all_reports else False
                 state.update(stage='completed' if done else 'running',pid=os.getpid(),updated_utc=now(),gpu=gpu,
-                             all_pilots_completed=all_pilots,all_training_reports_completed=all_reports)
+                             all_pilots_completed=all_pilots,all_training_reports_completed=all_reports,
+                             evaluation_schedule=EVALUATION_POLICY,
+                             evaluation_reservation_mib={key:reservation(key,'evaluate',state) for key in MODELS})
                 dump(path,state)
                 aggregate(root)
                 if done:
