@@ -523,7 +523,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         raise ValueError("Online input must contain images/prompts, not frozen responses or feedback")
     root = Path(output_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    settings = dict(mode="modulated", lr=lr, alpha=alpha, beta=beta,
+    settings = dict(mode="fixed_correction_pure_kl", lr=lr, alpha=alpha, beta=beta,
         max_update_norm=max_update_norm, seed=seed, image_root=str(Path(image_root).resolve()),
         max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p,
         allow_whole_claim_negative=True, skip_no_negative=True,
@@ -560,7 +560,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     routing_settings = None
     if routed:
         routing_settings = dict(
-            correction_objective="positive_nll_and_negative_nll_ascent_with_modulation",
+            correction_objective="positive_nll_minus_negative_nll_without_modulation",
             retention_reference_kl=dict(REFERENCE_KL_SETTINGS),
             retention_kl_coefficient=float(retention_kl_coefficient),
             retention_max_update_norm=max_update_norm * retention_kl_coefficient,
@@ -844,11 +844,13 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         if routed:
             row["effective_max_update_norm"] = cap
         if proposal_only:
-            proposal = response_direction(backend.model, pos, neg, mode="modulated", alpha=alpha, beta=beta)
+            proposal = response_direction(backend.model, pos, neg,
+                mode="fixed" if branch == "correction" else "modulated", alpha=alpha, beta=beta)
             row.update(proposal.stats)
             return proposal
         options = {"optimizer": optimizer} if optimizer is not None else {}
-        row.update(response_step(backend.model, pos, neg, mode="modulated",
+        row.update(response_step(backend.model, pos, neg,
+            mode="fixed" if branch == "correction" else "modulated",
             lr=lr, alpha=alpha, beta=beta, max_update_norm=cap, **options))
         if positive_objective == "reference_kl":
             row["positive_reference_kl"] = row["positive_loss"]

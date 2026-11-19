@@ -1,5 +1,7 @@
 # 项目实验结果
 
+2026-11-19：新增独立在线“梯度消融”，LLaVA-7B/13B与Qwen2.5-VL-7B，使用原在线配置、5000张图、两轮10000次推理，仅评估第5000次节点。混合样本以fixed模式直接优化正NLL−负NLL，全正纯KL不变。输出 `/root/autodl-tmp/output/gradient_ablation_online_3models_20261119`；分支 `codex/gradient-ablation-online-three-models`。启动前18项优化器检查通过，后台执行每底模8条验证后再从零更新初始化开始正式训练。尚无该消融成绩，不能混入离线实验或主结果。
+
 2026-11-19 07:16（北京时间）：Qwen 离线评估两次自动尝试均在生成前失败，尚无 benchmark 分数。具体错误：评估调用 LLaVA `model_vqa.py`，在 Qwen 环境触发 `ValueError: 'llava' is already used by a Transformers config`；需要修正模型专用生成入口，不能靠重复启动或修改评分规则处理。失败证据：`output/faithscore_offline_3models_20261117/monitor/qwen_eval_failure_20261118T2316.zip`。13B 第2轮独立评估仍在运行（AMBER 128/1004）；MMHal 已保留94/96条有效评分，剩余格式失败等待现有重试。训练与数据均未修改。
 
 2026-11-19 06:16（北京时间）：三底模离线训练均完成。Qwen 完成 10000 次呈现、9256 次更新（7762 次纠错、1494 次纯 KL）、744 次跳过。调度器在 Qwen 训练进程退出时发生 PID 身份检查异常；保留证据后重启未修改的调度程序，Qwen 第1轮评估已启动，与 13B 第2轮评估并行，未重跑训练。13B 第1轮全部 11 阶段完成：AMBER CHAIR/Cover/Hal/Cog=3.3/45.6/13.3/0.9；MMHal Score/HalRate=2.9271/37.5%；ObjectHal CHAIRs/CHAIRi=10.0/3.63；POPE Acc/Pre=81.00%/88.37%；QA90=56.9。结果及恢复证据保存于独立离线实验目录，尚待全部评估完成后统一比较。
