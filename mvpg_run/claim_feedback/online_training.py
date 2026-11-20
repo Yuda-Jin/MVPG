@@ -62,7 +62,7 @@ def _record_routing(counts, row):
         raise ValueError("Invalid routed history branch/skip status")
 
 
-def _answer_route(feedback):
+def _answer_route(feedback, *, skip_fully_positive=False):
     """An unobserved negative is not evidence of an entirely supported answer."""
     claims = feedback["claims"]
     if any(claim["label"] == "-" for claim in claims):
@@ -73,6 +73,8 @@ def _answer_route(feedback):
         return "skip", "unresolved_without_negative"
     if feedback.get("metadata", {}).get("decomposition", {}).get("rejected"):
         return "skip", "unverified_rejected_claims"
+    if skip_fully_positive:
+        return "skip", "all_positive_ablation"
     return "retention", None
 
 
@@ -405,7 +407,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                  feedback_routing="legacy", retention_kl_coefficient=0.1,
                  retention_objective=None,
                  continue_from=None, routing_window_start=None, routing_window_size=100,
-                 rollout_batch_size=1, batch_update_schedule="shared"):
+                 rollout_batch_size=1, batch_update_schedule="shared",
+                 skip_fully_positive=False):
     """Generate text with the current actor before each rollout batch.
 
     ``feedback_fn`` must return the same sampled text/IDs with source-anchored
@@ -468,6 +471,10 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     if feedback_routing not in ("legacy", "split_nll_kl"):
         raise ValueError("feedback_routing must be legacy or split_nll_kl")
     routed = feedback_routing == "split_nll_kl"
+    if type(skip_fully_positive) is not bool:
+        raise ValueError("skip_fully_positive must be a bool")
+    if skip_fully_positive and not routed:
+        raise ValueError("skip_fully_positive requires split_nll_kl feedback routing")
     if retention_objective not in (None, "reference_kl", "nll_protected_kl"):
         raise ValueError("retention_objective must be reference_kl or nll_protected_kl")
     if retention_objective is not None and not routed:
@@ -523,7 +530,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         raise ValueError("Online input must contain images/prompts, not frozen responses or feedback")
     root = Path(output_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    settings = dict(mode="fixed_correction_pure_kl", lr=lr, alpha=alpha, beta=beta,
+    settings = dict(mode="modulated", lr=lr, alpha=alpha, beta=beta,
         max_update_norm=max_update_norm, seed=seed, image_root=str(Path(image_root).resolve()),
         max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p,
         allow_whole_claim_negative=True, skip_no_negative=True,
@@ -560,7 +567,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
     routing_settings = None
     if routed:
         routing_settings = dict(
-            correction_objective="positive_nll_minus_negative_nll_without_modulation",
+            correction_objective="positive_nll_and_negative_nll_ascent_with_modulation",
             retention_reference_kl=dict(REFERENCE_KL_SETTINGS),
             retention_kl_coefficient=float(retention_kl_coefficient),
             retention_max_update_norm=max_update_norm * retention_kl_coefficient,
@@ -584,10 +591,14 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                 retention_nll_coefficient=0.0,
                 retention_projection="none_against_student_nll",
                 retention_actual_delta_guard="reference_kl_first_order_nonincrease")
+        if skip_fully_positive:
+            routing_settings.update(fully_positive_action="skip_all_positive_ablation",
+                                    retention_objective="disabled_by_routing_ablation")
+            settings["skip_fully_positive"] = True
         settings.update(feedback_routing=feedback_routing, answer_routing=routing_settings,
                         retention_kl_coefficient=float(retention_kl_coefficient),
                         retention_max_update_norm=routing_settings["retention_max_update_norm"],
-                        skip_no_negative=False)
+                        skip_no_negative=skip_fully_positive)
     signature = backend_signature(backend, config)
     if positive_objective == "reference_kl":
         signature.update(positive_objective=positive_objective,
@@ -845,12 +856,12 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             row["effective_max_update_norm"] = cap
         if proposal_only:
             proposal = response_direction(backend.model, pos, neg,
-                mode="fixed" if branch == "correction" else "modulated", alpha=alpha, beta=beta)
+                mode="modulated", alpha=alpha, beta=beta)
             row.update(proposal.stats)
             return proposal
         options = {"optimizer": optimizer} if optimizer is not None else {}
         row.update(response_step(backend.model, pos, neg,
-            mode="fixed" if branch == "correction" else "modulated",
+            mode="modulated",
             lr=lr, alpha=alpha, beta=beta, max_update_norm=cap, **options))
         if positive_objective == "reference_kl":
             row["positive_reference_kl"] = row["positive_loss"]
@@ -1044,7 +1055,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                         row["positive_objective"] = positive_objective
                     update_branch, route_reason = None, None
                     if routed:
-                        update_branch, route_reason = (_answer_route(feedback) if feedback is not None
+                        update_branch, route_reason = (_answer_route(feedback, skip_fully_positive=skip_fully_positive) if feedback is not None
                                                       else ("skip", "feedback_failed"))
                         row.update(feedback_routing=feedback_routing, update_branch=update_branch,
                                    positive_objective="reference_kl" if update_branch == "retention" else "nll")

@@ -50,6 +50,8 @@ def build_parser():
                         help="Shared step, separate corrections plus mean KL, or one step per valid response")
     parser.add_argument("--retention-objective", choices=("reference_kl", "nll_protected_kl"),
                         help="All-positive objective; omitted preserves the previous schedule-specific protocol")
+    parser.add_argument("--skip-fully-positive", action="store_true",
+                        help="Routing ablation: skip fully supported answers without a KL or optimizer step")
     parser.add_argument("--decomposition-batch-size", type=int, default=1,
                         help="Answers per DeepSeek request, with separate requests overlapped within the rollout batch")
     parser.add_argument("--verifier-batch-size", type=int, default=1,
@@ -290,6 +292,8 @@ def main(argv=None):
             configuration["verifier_execution"] = "shared_frozen_base_with_student_lora_disabled_v1"
         if args.retention_objective is not None:
             configuration["retention_objective"] = args.retention_objective
+        if args.skip_fully_positive:
+            configuration["skip_fully_positive"] = True
         if args.positive_objective == "reference_kl":
             configuration["positive_objective"] = args.positive_objective
         if args.feedback_routing == "split_nll_kl":
@@ -337,6 +341,7 @@ def main(argv=None):
             positive_objective=args.positive_objective, feedback_routing=args.feedback_routing,
             retention_kl_coefficient=args.retention_kl_coefficient,
             retention_objective=args.retention_objective,
+            skip_fully_positive=args.skip_fully_positive,
             continue_from=args.continue_from, routing_window_start=args.routing_window_start,
             routing_window_size=args.routing_window_size, rollout_batch_size=args.rollout_batch_size,
             batch_update_schedule=args.batch_update_schedule)
