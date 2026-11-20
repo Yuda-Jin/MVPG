@@ -1,5 +1,11 @@
 # 项目实验结果
 
+2026-11-21 00:43（北京时间）：三底模在线梯度消融全部完成，各10000次推理、两轮训练，仅评估第5000次推理检查点。33/33评估阶段和封存检查点哈希核验通过，各100个百次推理窗口已保留，原始评估输出、评分及训练记录已下载。完整结果及同预算在线方法对照见[梯度消融独立表](../../paper/ablation/梯度消融三底模结果_20261121.md)。取消调制后LLaVA的多个幻觉指标较弱，但部分Cover/QA90或MMHal更好；Qwen结果混合，不能概括为调制全面占优。
+
+2026-11-19 23:39（北京时间）：FaithScore三底模离线实验全部完成：每底模10000次固定样本呈现、两个epoch检查点，共6个检查点、66/66评估阶段。权重、结果与协议哈希复核通过，Qwen两轮全部10个生成回执及回答数量核验通过，完整输出与训练报告已下载。Qwen E1/E2：AMBER CHAIR=4.3/5.7、Cover=64.8/67.5、Hal=25.9/35.1、Cog=1.7/2.4；MMHal Score=3.9271/3.7188、HalRate=32.29%/38.54%；本地ObjectHal CHAIRs=39.00/43.67、CHAIRi=7.84/9.60；POPE Acc=86.10%/87.53%、Pre=94.49%/92.59%；QA90=88.1/83.0。完整六节点结果、同底模在线对照、回答长度和训练计数已保存至[paper完整报告](../../paper/ablation/FaithScore离线三底模完整结果_20261119.md)。Qwen E2覆盖率更高，但多个幻觉指标及QA90退化，不能称为整体改善。旧调度失败记录保留，最终状态以独立的 `completion_summary.json` 为准；梯度消融仍单独运行，不计入本表。
+
+2026-11-19 19:28（北京时间）：离线 Qwen 第1轮完整评估已完成；11/11阶段、原生 Qwen 协议、确切5000次呈现检查点及权重/结果哈希复核通过，36个结果与证据文件已下载。AMBER CHAIR/Cover/Hal/Cog=4.3/64.8/25.9/1.7；MMHal Score/HalRate=3.9271/32.2917%；本地 ObjectHal CHAIRs/CHAIRi=39.0/7.84；POPE Acc/Pre=86.10%/94.4947%；QA90=88.1。AMBER/ObjectHal平均回答长度为88.92/243.30词。第2轮正在评估，尚无完整成绩；两轮结果另存于 `output/faithscore_offline_3models_20261117/qwen25vl7b/epoch_evaluation/epoch_results.md`，不混入在线或梯度消融实验。
+
 2026-11-19 15:51（北京时间）：按用户授权修复离线 Qwen 评估入口并恢复两轮评估。旧入口未从已封存、哈希核验通过的训练计划读取 Qwen 模型元数据，误走 LLaVA 生成入口。隔离修复副本只替换 `run/evaluate_checkpoint.py`；预检确认两个确切 epoch 检查点的全部 10 条生成命令均使用 Qwen 原生入口。训练、权重、提示词、解码参数及评分规则未改；旧失败目录完整保存在 `qwen25vl7b/evaluation_repair_20261119/failed_epoch_evaluation`。恢复程序已开始第 1 轮生成，随后自动执行第 2 轮，尚无完整 Qwen 成绩。修复证据已下载至 `output/faithscore_offline_3models_20261117/qwen25vl7b/evaluation_repair_20261119/repair_evidence.zip`。
 
 2026-11-19 13:23（北京时间）：离线13B两轮评估完成，22个阶段与两个权重哈希核验通过，完整输出已下载至 `output/faithscore_offline_3models_20261117/monitor/llava13b_eval_completed_20261119.zip`。E2：AMBER CHAIR/Cover/Hal/Cog=3.1/42.4/11.0/0.9；MMHal Score/HalRate=2.4479/40.625%；ObjectHal CHAIRs/CHAIRi=9.67/3.73；POPE Acc/Pre=64.50%/59.94%；QA90=51.4。离线Qwen仍受评估入口错误阻塞。在线梯度消融7B运行至2348次推理、2144次更新（892纠错、1252KL）、204跳过；另外两个底模待排队。
