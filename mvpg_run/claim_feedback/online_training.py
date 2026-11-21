@@ -408,7 +408,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                  retention_objective=None,
                  continue_from=None, routing_window_start=None, routing_window_size=100,
                  rollout_batch_size=1, batch_update_schedule="shared",
-                 skip_fully_positive=False):
+                 skip_fully_positive=False, sentence_correction=False):
     """Generate text with the current actor before each rollout batch.
 
     ``feedback_fn`` must return the same sampled text/IDs with source-anchored
@@ -475,6 +475,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         raise ValueError("skip_fully_positive must be a bool")
     if skip_fully_positive and not routed:
         raise ValueError("skip_fully_positive requires split_nll_kl feedback routing")
+    if sentence_correction and (not routed or skip_fully_positive):
+        raise ValueError("Sentence correction requires the full correction/KL routing policy")
     if retention_objective not in (None, "reference_kl", "nll_protected_kl"):
         raise ValueError("retention_objective must be reference_kl or nll_protected_kl")
     if retention_objective is not None and not routed:
@@ -591,6 +593,8 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                 retention_nll_coefficient=0.0,
                 retention_projection="none_against_student_nll",
                 retention_actual_delta_guard="reference_kl_first_order_nonincrease")
+        if sentence_correction:
+            routing_settings["correction_scope"] = "source_sentence"
         if skip_fully_positive:
             routing_settings.update(fully_positive_action="skip_all_positive_ablation",
                                     retention_objective="disabled_by_routing_ablation")
@@ -1082,6 +1086,9 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
                             row.update(skipped=True, reason="unalignable_response", detail=str(exc))
                         else:
                             units, alignment = align_claims(feedback, offsets, allow_whole_claim_negative=True)
+                            if sentence_correction and update_branch == "correction":
+                                from .sentence_supervision import sentence_correction_units
+                                units, alignment = sentence_correction_units(feedback, offsets, units, alignment)
                             row.update(units=units, alignment=alignment)
                             if update_branch == "retention" and any(alignment[key] for key in (
                                     "n_boundary_crossing_claims", "n_truncated_claims", "n_unresolved_claims")):

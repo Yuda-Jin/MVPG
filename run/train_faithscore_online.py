@@ -94,6 +94,8 @@ def build_parser():
                         help="split_nll_kl corrects mixed answers with NLL and retains verified all-positive answers with KL")
     parser.add_argument("--retention-kl-coefficient", type=float, default=0.1,
                         help="Routed retention multiplies both KL loss and the actual update norm cap by this factor")
+    parser.add_argument("--sentence-correction", action="store_true",
+                        help="Use verified source sentences as the correction units")
     return parser
 
 
@@ -326,6 +328,9 @@ def main(argv=None):
                 or (not saved_plan_path.exists() and args.feedback_routing == "split_nll_kl" and args.budget_unit == "attempts")):
             source_files.append(REPO / "mvpg_run/claim_feedback/routing_windows.py")
         source_files.append(REPO / "mvpg_run/claim_feedback/training_diagnostics.py")
+        if args.sentence_correction:
+            configuration["sentence_correction"] = True
+            source_files.append(REPO / "mvpg_run/claim_feedback/sentence_supervision.py")
         configuration["source_sha256"] = {
             str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files}
         result = train_online(backend, records, feedback, args.output_dir,
@@ -342,6 +347,7 @@ def main(argv=None):
             retention_kl_coefficient=args.retention_kl_coefficient,
             retention_objective=args.retention_objective,
             skip_fully_positive=args.skip_fully_positive,
+            sentence_correction=args.sentence_correction,
             continue_from=args.continue_from, routing_window_start=args.routing_window_start,
             routing_window_size=args.routing_window_size, rollout_batch_size=args.rollout_batch_size,
             batch_update_schedule=args.batch_update_schedule)
