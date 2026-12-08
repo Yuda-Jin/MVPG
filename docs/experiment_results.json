@@ -1,0 +1,1431 @@
+{
+  "schema_version": 1,
+  "rows": [
+    {
+      "run_id": "faithscore_canonical_coco7b_1000attempt_20261105_final_eval",
+      "method": "FaithScore canonical + gradient modulation / 1000 inference attempts",
+      "model": "LLaVA-v1.5-7B",
+      "steps": 471,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 22.33,
+        "object_hal_chairi": 10.99,
+        "mmhal_avg_score": 2.59375,
+        "mmhal_hallucination_rate": 0.4895833333333333,
+        "amber_chair": 3.3,
+        "amber_cover": 46.1,
+        "amber_hal": 13.3,
+        "amber_cog": 1.0,
+        "pope_adv_accuracy": 0.846,
+        "pope_adv_precision": 0.9067398119122257
+      },
+      "protocol": {
+        "evaluation_status": "completed",
+        "budget_unit": "attempts",
+        "training_target_attempts": 1000,
+        "training_target_updates": null,
+        "training_counts": {
+          "attempted": 1000,
+          "updated": 471,
+          "skipped": 529
+        },
+        "canonicalize_uncertainty": true,
+        "optimizer": {
+          "name": "projected_adamw",
+          "lr": 0.002,
+          "betas": [
+            0.9,
+            0.999
+          ],
+          "eps": 1e-08,
+          "weight_decay": 0.0,
+          "max_actual_update_norm": 0.01
+        },
+        "scope": {
+          "qa": 90,
+          "mmhal": 96,
+          "pope_adversarial": 3000,
+          "amber_generative": 1004,
+          "object": 300
+        },
+        "judge": {
+          "model": "deepseek-flash",
+          "endpoint": "https://api.deepseek.com",
+          "thinking": "disabled"
+        },
+        "batch_size": 16,
+        "generation": {
+          "temperature": 0.0,
+          "image_aspect_ratio": "pad",
+          "conv_mode": "llava_v1",
+          "precision": "bf16",
+          "caption_max_new_tokens": 1024,
+          "pope_max_new_tokens": 64
+        },
+        "sources_sha256": {
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_questions.jsonl": "2a77196696b5602b544244ace9aeac21300513be85b5e53eb2414d00cddbe1c7",
+          "/root/autodl-tmp/data/eval/mmhal/response_template.json": "28ed24e19ffef292597c35f1dad37760b2e0a088b3b40ca3b50f105fc1b951bb",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_adversarial.jsonl": "44bfb0b27f0d438e15164be7fea25addf46d31885be46e15af02fa7ffaa48b60",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/query/query_generative.json": "b7e4c36596126ee36d2c3922638b7fa98743c26efda78fea2315f4425258d087",
+          "/root/MVPG/eval_llava_rlhf_coco/object_hal/obj_halbench_300_with_image.jsonl": "e89c705f3cdebc35b7863878e059c88a97506767b87ad17014d58428ce6547a7",
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_gpt4_answer.jsonl": "5fd1a760483fb54e62a717a406add8a986f3e03a40d037b5d6515828cc90dbc5",
+          "/root/MVPG/eval_llava_rlhf_coco/table/caps_boxes_coco2014_val_80.jsonl": "818d3df2b52784699bbdc129b6bc68e035d78ff8f5093c3e2ce5e0f726549b15",
+          "/root/MVPG/eval_llava_rlhf_coco/table/rule.json": "dd7345a44ce9f7a24e51a30ee030cdab32346f9d08e3359c80545ff1312b1e07",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/annotations.json": "db22a436c4836fbb295e60b4e80d519573077579fb7032f01b193c1bd022b797",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/relation.json": "c4c1491e9bbc3209abc1888c12a1bf8413bdbab8a0d8be04b990a2e7680cf23e",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/safe_words.txt": "f92cf1123f4578a2630832fac3e6ac4de36212ea55859d3bed4fd233723f4043",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/metrics.txt": "2fbe2ee584d10e7ce0a568a4902d3d2296727d45f761bf091dd35c4e4b5bc6ac"
+        },
+        "adapter_sha256": {
+          "adapter_config.json": "5dea268e648d6699fd34c08a7a31637f4bb888e87870d7c12c01ce2579ac49ae",
+          "adapter_model.bin": "95d8cd2f14bddbe8786df690e57a8c96b47f0590e2fa9f3a5be3410643ce3c9a"
+        },
+        "object_hal_scoring": "DeepSeek object extraction",
+        "local_source_commit": "9d8b04487b01c30bb2a89666f93fb15f00335b09",
+        "comparability_note": "One final snapshot after exactly1000 committed image-generation attempts; steps counts actual optimizer updates. DeepSeek diagnostic judge; AMBER generative and POPE adversarial only. No fresh base evaluation in this run.",
+        "routing_counts": {
+          "correction_attempts": 477,
+          "correction_skipped": 6,
+          "retention_attempts": 0,
+          "retention_skipped": 0,
+          "correction_updates": 471,
+          "retention_updates": 0,
+          "skipped_feedback_attempts": 523
+        }
+      },
+      "source": {
+        "summary": "/root/autodl-tmp/output/claim_feedback_faithscore_canonical_coco7b_1000attempt_20261105/evaluation/results.json",
+        "results_json": "/root/autodl-tmp/output/claim_feedback_faithscore_canonical_coco7b_1000attempt_20261105/evaluation/results.json",
+        "results_sha256": "c76ec65f92c626773bb30349a1fec3fb8b54ae3ccbd7f9e941717bf0d3555d66",
+        "training_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_canonical_coco7b_1000attempt_20261105/train/manifest.json",
+        "training_manifest_sha256": "c735767d785cadc02f5b6a518d9d49ad9f1f7b95ccbb89759b416ef5575b257c",
+        "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_canonical_coco7b_1000attempt_20261105/train/checkpoint-000471-attempt-00001000",
+        "evaluation_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_canonical_coco7b_1000attempt_20261105/evaluation/details/protocol.json",
+        "evaluation_manifest_sha256": "2afe03b3613d9b5bf69c5f35a7554a5bc42694ae1b8233eb35de545d1ef88462",
+        "local_results": "output/archive/experiments/faithscore_canonical_setup_20261105/evaluation/results.json",
+        "local_results_sha256": "c76ec65f92c626773bb30349a1fec3fb8b54ae3ccbd7f9e941717bf0d3555d66",
+        "routing_comparison": "output/current/parent1000/evaluation/comparison_with_previous.json",
+        "routing_comparison_sha256": "a2b38ef06b9e1289ca9247365fe768ff6fea09828cf2e4e5121d6c80a565a8c4",
+        "original_local_results": "output/faithscore_canonical_setup_20261105/evaluation/results.json"
+      },
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 60.18888888888889,
+          "mean_characters": 343.26666666666665,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 17.052083333333332,
+          "mean_characters": 89.54166666666667,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.425333333333333,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 36.614541832669325,
+          "mean_characters": 196.66334661354583,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 82.13,
+          "mean_characters": 461.74,
+          "empty_answers": 0
+        }
+      }
+    },
+    {
+      "run_id": "faithscore_coco7b_adamw_lr002_cap01_stopped_step500_20261105",
+      "method": "FaithScore+claim_gradient_modulation/projectedAdamW",
+      "model": "LLaVA-v1.5-7B",
+      "steps": 500,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 23.67,
+        "object_hal_chairi": 11.53,
+        "mmhal_avg_score": 2.75,
+        "mmhal_hallucination_rate": 0.4791666666666667,
+        "amber_chair": 3.6,
+        "amber_cover": 48.4,
+        "amber_hal": 17.8,
+        "amber_cog": 1.4,
+        "pope_adv_accuracy": 0.8483333333333334,
+        "pope_adv_precision": 0.9003831417624522
+      },
+      "protocol": {
+        "evaluation_status": "completed",
+        "scope": {
+          "qa": 90,
+          "mmhal": 96,
+          "pope_adversarial": 3000,
+          "amber_generative": 1004,
+          "object": 300
+        },
+        "optimizer": {
+          "name": "projected_adamw",
+          "lr": 0.002,
+          "betas": [
+            0.9,
+            0.999
+          ],
+          "eps": 1e-08,
+          "weight_decay": 0.0,
+          "max_actual_update_norm": 0.01
+        },
+        "evaluation_mode": "single_checkpoint_without_fresh_baseline",
+        "local_source_commit": "b90c9abfe2be3eec139d2e1b5cd23a185e317481",
+        "comparability_note": "Latest sealed500 checkpoint after user stopped at849. DeepSeek diagnostic judge; AMBER generative and POPE adversarial only.",
+        "training_counts": {
+          "attempted": 1033,
+          "updated": 500,
+          "skipped": 533
+        }
+      },
+      "source": {
+        "results_json": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_adamw_1000step_20261104/evaluation_stopped_latest/results.json",
+        "results_sha256": "2f976f97788517d9a88e942b875df63c533a28cd2730dedfbfc27c0bbf080e31",
+        "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_adamw_1000step_20261104/train/checkpoint-000500",
+        "adapter_sha256": {
+          "adapter_config.json": "42d5ce1c9625ed01cc9c3d92111d51ecbc06449f311f43d933dfffae812cf8bc",
+          "adapter_model.bin": "bd4b3d70e2a980dca01b16bca477aa6c3d8f611341179f397f1ad275110685a4"
+        },
+        "stop_record": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_adamw_1000step_20261104/stop_record.json",
+        "local_results": "output/archive/experiments/faithscore_adamw_setup_20261104/evaluation_stopped_latest/results.json",
+        "local_results_sha256": "2f976f97788517d9a88e942b875df63c533a28cd2730dedfbfc27c0bbf080e31",
+        "training_snapshot": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_adamw_1000step_20261104/train/checkpoint-000500/online_state.json",
+        "training_snapshot_sha256": "416e310867748314359096dfa229759181cbbcf5fd101f743dc9a488269ae170",
+        "original_local_results": "output/faithscore_adamw_setup_20261104/evaluation_stopped_latest/results.json"
+      },
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 63.34444444444444,
+          "mean_characters": 359.93333333333334,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 18.364583333333332,
+          "mean_characters": 97.28125,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.435,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 50.405378486055774,
+          "mean_characters": 275.59760956175296,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 87.68,
+          "mean_characters": 493.68333333333334,
+          "empty_answers": 0
+        }
+      }
+    },
+    {
+      "run_id": "faithscore_coco7b_online_retention_step0_20261104",
+      "method": "Original base / zero-effect LoRA",
+      "model": "LLaVA-v1.5-7B",
+      "steps": 0,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 49.33,
+        "object_hal_chairi": 25.81,
+        "mmhal_avg_score": 2.3645833333333335,
+        "mmhal_hallucination_rate": 0.59375,
+        "amber_chair": 7.7,
+        "amber_cover": 52.0,
+        "amber_hal": 34.7,
+        "amber_cog": 4.2,
+        "pope_adv_accuracy": 0.8503333333333334,
+        "pope_adv_precision": 0.9026819923371647
+      },
+      "protocol": {
+        "evaluation_status": "completed",
+        "scope": {
+          "qa": 90,
+          "mmhal": 96,
+          "pope_adversarial": 3000,
+          "amber_generative": 1004,
+          "object": 300
+        },
+        "training_data": "5000 COCO train2014 image pool; current-policy responses and frozen FaithScore feedback",
+        "generation": {
+          "temperature": 0.0,
+          "image_aspect_ratio": "pad",
+          "conv_mode": "llava_v1",
+          "precision": "bf16",
+          "caption_max_new_tokens": 1024,
+          "pope_max_new_tokens": 64
+        },
+        "batch_size": 16,
+        "judge": {
+          "model": "deepseek-flash",
+          "endpoint": "https://api.deepseek.com",
+          "thinking": "disabled"
+        },
+        "object_extraction": "DeepSeek text extraction",
+        "amber_scope": "generative only",
+        "pope_scope": "adversarial only",
+        "local_source_commit": "89a0f1b76f17989e3b1637b0259e7535b7b9e738",
+        "comparability_note": "Focused checkpoint retention diagnostic. DeepSeek judging differs from paper GPT; AMBER generative only, POPE adversarial only. No full discriminative AMBER claim."
+      },
+      "source": {
+        "results_json": "/root/autodl-tmp/output/faithscore_retention_20261104/results.json",
+        "results_sha256": "ef173b62a7f1425be3234291b8db232223f344de24037032eb9305fa349db62f",
+        "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_5000step_20261104/train/checkpoint-000000",
+        "adapter_sha256": {
+          "adapter_config.json": "5bc0cb30acf9a20e2256763dd72328bd483df93180891c956148c1cb44907c80",
+          "adapter_model.bin": "1f34be47b29488ccaf9256452b76274d8e194b54a68ed98824c590eafd90c494"
+        },
+        "protocol": "/root/autodl-tmp/output/faithscore_retention_20261104/details/protocol.json",
+        "audit": "/root/autodl-tmp/output/faithscore_retention_20261104/audit_complete.json",
+        "local_results": "output/archive/experiments/faithscore_retention_20261104/results.json",
+        "local_results_sha256": "ef173b62a7f1425be3234291b8db232223f344de24037032eb9305fa349db62f",
+        "original_local_results": "output/faithscore_retention_20261104/results.json"
+      },
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 71.33333333333333,
+          "mean_characters": 404.6111111111111,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 25.260416666666668,
+          "mean_characters": 135.14583333333334,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.435,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 76.12749003984064,
+          "mean_characters": 419.753984063745,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 100.27333333333333,
+          "mean_characters": 558.2466666666667,
+          "empty_answers": 0
+        }
+      }
+    },
+    {
+      "run_id": "faithscore_coco7b_online_retention_step1000_20261104",
+      "method": "FaithScore+claim_gradient_modulation/online",
+      "model": "LLaVA-v1.5-7B",
+      "steps": 1000,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 49.67,
+        "object_hal_chairi": 26.07,
+        "mmhal_avg_score": 2.3020833333333335,
+        "mmhal_hallucination_rate": 0.6145833333333334,
+        "amber_chair": 7.6,
+        "amber_cover": 51.6,
+        "amber_hal": 34.3,
+        "amber_cog": 4.0,
+        "pope_adv_accuracy": 0.85,
+        "pope_adv_precision": 0.9026073619631901
+      },
+      "protocol": {
+        "evaluation_status": "completed",
+        "scope": {
+          "qa": 90,
+          "mmhal": 96,
+          "pope_adversarial": 3000,
+          "amber_generative": 1004,
+          "object": 300
+        },
+        "training_data": "5000 COCO train2014 image pool; current-policy responses and frozen FaithScore feedback",
+        "generation": {
+          "temperature": 0.0,
+          "image_aspect_ratio": "pad",
+          "conv_mode": "llava_v1",
+          "precision": "bf16",
+          "caption_max_new_tokens": 1024,
+          "pope_max_new_tokens": 64
+        },
+        "batch_size": 16,
+        "judge": {
+          "model": "deepseek-flash",
+          "endpoint": "https://api.deepseek.com",
+          "thinking": "disabled"
+        },
+        "object_extraction": "DeepSeek text extraction",
+        "amber_scope": "generative only",
+        "pope_scope": "adversarial only",
+        "local_source_commit": "89a0f1b76f17989e3b1637b0259e7535b7b9e738",
+        "comparability_note": "Focused checkpoint retention diagnostic. DeepSeek judging differs from paper GPT; AMBER generative only, POPE adversarial only. No full discriminative AMBER claim.",
+        "training_counts": {
+          "attempted": 1454,
+          "updated": 1000,
+          "skipped": 454
+        }
+      },
+      "source": {
+        "results_json": "/root/autodl-tmp/output/faithscore_retention_20261104/results.json",
+        "results_sha256": "ef173b62a7f1425be3234291b8db232223f344de24037032eb9305fa349db62f",
+        "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_5000step_20261104/train/checkpoint-001000",
+        "adapter_sha256": {
+          "adapter_config.json": "5bc0cb30acf9a20e2256763dd72328bd483df93180891c956148c1cb44907c80",
+          "adapter_model.bin": "5a1d3bf3849861c580ed1e49875e36d5bbc111c8d94b1addc53296a0934fe8c8"
+        },
+        "protocol": "/root/autodl-tmp/output/faithscore_retention_20261104/details/protocol.json",
+        "audit": "/root/autodl-tmp/output/faithscore_retention_20261104/audit_complete.json",
+        "local_results": "output/archive/experiments/faithscore_retention_20261104/results.json",
+        "local_results_sha256": "ef173b62a7f1425be3234291b8db232223f344de24037032eb9305fa349db62f",
+        "training_snapshot": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_5000step_20261104/train/checkpoint-001000/online_state.json",
+        "training_snapshot_sha256": "e3d2dfeeff2fed1af19693714e5881b02a0effef9af78a24f768a7758507362b",
+        "original_local_results": "output/faithscore_retention_20261104/results.json"
+      },
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 69.87777777777778,
+          "mean_characters": 397.1777777777778,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 25.375,
+          "mean_characters": 135.41666666666666,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.4346666666666668,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 75.94123505976096,
+          "mean_characters": 419.4123505976096,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 100.88666666666667,
+          "mean_characters": 561.6666666666666,
+          "empty_answers": 0
+        }
+      }
+    },
+    {
+      "run_id": "faithscore_coco7b_online_retention_step500_20261104",
+      "method": "FaithScore+claim_gradient_modulation/online",
+      "model": "LLaVA-v1.5-7B",
+      "steps": 500,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 48.0,
+        "object_hal_chairi": 25.41,
+        "mmhal_avg_score": 2.4791666666666665,
+        "mmhal_hallucination_rate": 0.5729166666666666,
+        "amber_chair": 7.7,
+        "amber_cover": 51.8,
+        "amber_hal": 34.6,
+        "amber_cog": 4.2,
+        "pope_adv_accuracy": 0.8496666666666667,
+        "pope_adv_precision": 0.9025326170376056
+      },
+      "protocol": {
+        "evaluation_status": "completed",
+        "scope": {
+          "qa": 90,
+          "mmhal": 96,
+          "pope_adversarial": 3000,
+          "amber_generative": 1004,
+          "object": 300
+        },
+        "training_data": "5000 COCO train2014 image pool; current-policy responses and frozen FaithScore feedback",
+        "generation": {
+          "temperature": 0.0,
+          "image_aspect_ratio": "pad",
+          "conv_mode": "llava_v1",
+          "precision": "bf16",
+          "caption_max_new_tokens": 1024,
+          "pope_max_new_tokens": 64
+        },
+        "batch_size": 16,
+        "judge": {
+          "model": "deepseek-flash",
+          "endpoint": "https://api.deepseek.com",
+          "thinking": "disabled"
+        },
+        "object_extraction": "DeepSeek text extraction",
+        "amber_scope": "generative only",
+        "pope_scope": "adversarial only",
+        "local_source_commit": "89a0f1b76f17989e3b1637b0259e7535b7b9e738",
+        "comparability_note": "Focused checkpoint retention diagnostic. DeepSeek judging differs from paper GPT; AMBER generative only, POPE adversarial only. No full discriminative AMBER claim.",
+        "training_counts": {
+          "attempted": 711,
+          "updated": 500,
+          "skipped": 211
+        }
+      },
+      "source": {
+        "results_json": "/root/autodl-tmp/output/faithscore_retention_20261104/results.json",
+        "results_sha256": "ef173b62a7f1425be3234291b8db232223f344de24037032eb9305fa349db62f",
+        "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_5000step_20261104/train/checkpoint-000500",
+        "adapter_sha256": {
+          "adapter_config.json": "5bc0cb30acf9a20e2256763dd72328bd483df93180891c956148c1cb44907c80",
+          "adapter_model.bin": "ea26ad7627389aa9b55ce74ce0bc1484f5008b7215afeb31ce5bbdb01b5c8c6e"
+        },
+        "protocol": "/root/autodl-tmp/output/faithscore_retention_20261104/details/protocol.json",
+        "audit": "/root/autodl-tmp/output/faithscore_retention_20261104/audit_complete.json",
+        "local_results": "output/archive/experiments/faithscore_retention_20261104/results.json",
+        "local_results_sha256": "ef173b62a7f1425be3234291b8db232223f344de24037032eb9305fa349db62f",
+        "training_snapshot": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_5000step_20261104/train/checkpoint-000500/online_state.json",
+        "training_snapshot_sha256": "636b5a25d553758a92c0ab6e9349553caa6a347ea7a34e0f0e8981439646c7b8",
+        "original_local_results": "output/faithscore_retention_20261104/results.json"
+      },
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 71.21111111111111,
+          "mean_characters": 402.9111111111111,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 26.010416666666668,
+          "mean_characters": 138.66666666666666,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.4343333333333335,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 76.1902390438247,
+          "mean_characters": 420.246015936255,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 101.01,
+          "mean_characters": 561.3866666666667,
+          "empty_answers": 0
+        }
+      }
+    },
+    {
+      "run_id": "faithscore_positivekl_coco7b_1000attempt_20261105_final_eval",
+      "method": "FaithScore canonical + positive reference KL + gradient modulation / 1000 inference attempts",
+      "model": "LLaVA-v1.5-7B",
+      "steps": 713,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 34.0,
+        "object_hal_chairi": 16.69,
+        "mmhal_avg_score": 2.5729166666666665,
+        "mmhal_hallucination_rate": 0.5416666666666666,
+        "amber_chair": 4.9,
+        "amber_cover": 50.4,
+        "amber_hal": 23.2,
+        "amber_cog": 1.9,
+        "pope_adv_accuracy": 0.848,
+        "pope_adv_precision": 0.9123222748815166
+      },
+      "protocol": {
+        "evaluation_status": "completed",
+        "budget_unit": "attempts",
+        "training_target_attempts": 1000,
+        "training_target_updates": null,
+        "training_counts": {
+          "attempted": 1000,
+          "updated": 713,
+          "skipped": 287
+        },
+        "canonicalize_uncertainty": true,
+        "positive_objective": "reference_kl",
+        "positive_kl_protocol": {
+          "direction": "original_reference||student",
+          "vocabulary": "full",
+          "temperature": 1.0,
+          "reference": "frozen_original_base_with_LoRA_disabled",
+          "positions": "aligned_supported_claim_content_tokens_only",
+          "statement_normalization": "mean_tokens_per_claim_then_weighted_mean_claims",
+          "eos": "EOS participates as a vocabulary dimension; no extra EOS target position",
+          "coefficient": 1.0,
+          "negative_objective": "unchanged_negative_token_NLL_ascent",
+          "generation": "current_student_online",
+          "skip_all_positive": true
+        },
+        "optimizer": {
+          "name": "projected_adamw",
+          "lr": 0.002,
+          "betas": [
+            0.9,
+            0.999
+          ],
+          "eps": 1e-08,
+          "weight_decay": 0.0,
+          "max_actual_update_norm": 0.01
+        },
+        "scope": {
+          "qa": 90,
+          "mmhal": 96,
+          "pope_adversarial": 3000,
+          "amber_generative": 1004,
+          "object": 300
+        },
+        "judge": {
+          "model": "deepseek-flash",
+          "endpoint": "https://api.deepseek.com",
+          "thinking": "disabled"
+        },
+        "batch_size": 16,
+        "generation": {
+          "temperature": 0.0,
+          "image_aspect_ratio": "pad",
+          "conv_mode": "llava_v1",
+          "precision": "bf16",
+          "caption_max_new_tokens": 1024,
+          "pope_max_new_tokens": 64
+        },
+        "sources_sha256": {
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_questions.jsonl": "2a77196696b5602b544244ace9aeac21300513be85b5e53eb2414d00cddbe1c7",
+          "/root/autodl-tmp/data/eval/mmhal/response_template.json": "28ed24e19ffef292597c35f1dad37760b2e0a088b3b40ca3b50f105fc1b951bb",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_adversarial.jsonl": "44bfb0b27f0d438e15164be7fea25addf46d31885be46e15af02fa7ffaa48b60",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/query/query_generative.json": "b7e4c36596126ee36d2c3922638b7fa98743c26efda78fea2315f4425258d087",
+          "/root/MVPG/eval_llava_rlhf_coco/object_hal/obj_halbench_300_with_image.jsonl": "e89c705f3cdebc35b7863878e059c88a97506767b87ad17014d58428ce6547a7",
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_gpt4_answer.jsonl": "5fd1a760483fb54e62a717a406add8a986f3e03a40d037b5d6515828cc90dbc5",
+          "/root/MVPG/eval_llava_rlhf_coco/table/caps_boxes_coco2014_val_80.jsonl": "818d3df2b52784699bbdc129b6bc68e035d78ff8f5093c3e2ce5e0f726549b15",
+          "/root/MVPG/eval_llava_rlhf_coco/table/rule.json": "dd7345a44ce9f7a24e51a30ee030cdab32346f9d08e3359c80545ff1312b1e07",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/annotations.json": "db22a436c4836fbb295e60b4e80d519573077579fb7032f01b193c1bd022b797",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/relation.json": "c4c1491e9bbc3209abc1888c12a1bf8413bdbab8a0d8be04b990a2e7680cf23e",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/safe_words.txt": "f92cf1123f4578a2630832fac3e6ac4de36212ea55859d3bed4fd233723f4043",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/metrics.txt": "2fbe2ee584d10e7ce0a568a4902d3d2296727d45f761bf091dd35c4e4b5bc6ac"
+        },
+        "adapter_sha256": {
+          "adapter_config.json": "11104d1f0d476b06d5efce567f9e38e4f340b3b84499ea2ca45edfbfcdb3eba6",
+          "adapter_model.bin": "749ce8fb825efab7c96d215c3b8ad3b806a7db39b49e94774361a440b626fd06"
+        },
+        "object_hal_scoring": "DeepSeek object extraction",
+        "local_source_commit": "8fa8e0a3d8b49e0a93dde54e3155deb86bbae905",
+        "comparability_note": "One final snapshot after exactly1000 committed image-generation attempts; steps counts actual optimizer updates. DeepSeek diagnostic judge; AMBER generative and POPE adversarial only. No fresh base evaluation in this run.",
+        "routing_counts": {
+          "correction_attempts": 718,
+          "correction_skipped": 5,
+          "retention_attempts": 0,
+          "retention_skipped": 0,
+          "correction_updates": 713,
+          "retention_updates": 0,
+          "skipped_feedback_attempts": 282
+        }
+      },
+      "source": {
+        "summary": "/root/autodl-tmp/output/claim_feedback_faithscore_positivekl_coco7b_1000attempt_20261105/evaluation/results.json",
+        "results_json": "/root/autodl-tmp/output/claim_feedback_faithscore_positivekl_coco7b_1000attempt_20261105/evaluation/results.json",
+        "results_sha256": "7aa280d65d047d23ce2c07e51e3f1c451e2715e44554c1a1c0f1a04c4ffd6269",
+        "training_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_positivekl_coco7b_1000attempt_20261105/train/manifest.json",
+        "training_manifest_sha256": "764a7c90fb1b2ad7b7de64300e8ab460e0ea55920e516edbeef74a8f99ec1a94",
+        "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_positivekl_coco7b_1000attempt_20261105/train/checkpoint-000713-attempt-00001000",
+        "evaluation_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_positivekl_coco7b_1000attempt_20261105/evaluation/details/protocol.json",
+        "evaluation_manifest_sha256": "5c802d0cf1940ca0875ed63fa732f08b8b323b0ccaf4008846757ea4ca164b36",
+        "local_results": "output/archive/experiments/faithscore_positivekl_setup_20261105/evaluation/results.json",
+        "local_results_sha256": "7aa280d65d047d23ce2c07e51e3f1c451e2715e44554c1a1c0f1a04c4ffd6269",
+        "routing_comparison": "output/current/parent1000/evaluation/comparison_with_previous.json",
+        "routing_comparison_sha256": "a2b38ef06b9e1289ca9247365fe768ff6fea09828cf2e4e5121d6c80a565a8c4",
+        "original_local_results": "output/faithscore_positivekl_setup_20261105/evaluation/results.json"
+      },
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 69.67777777777778,
+          "mean_characters": 396.5111111111111,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 25.354166666666668,
+          "mean_characters": 135.6875,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.422,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 73.97709163346613,
+          "mean_characters": 408.44621513944224,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 98.02,
+          "mean_characters": 548.1,
+          "empty_answers": 0
+        }
+      }
+    },
+    {
+      "run_id": "faithscore_routedkl_coco7b_1000attempt_20261105_final_eval",
+      "method": "FaithScore answer-routed NLL correction + clean-answer KL retention / 1000 inference attempts",
+      "model": "LLaVA-v1.5-7B",
+      "steps": 943,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 21.67,
+        "object_hal_chairi": 10.34,
+        "mmhal_avg_score": 2.6979166666666665,
+        "mmhal_hallucination_rate": 0.4791666666666667,
+        "amber_chair": 3.4,
+        "amber_cover": 48.2,
+        "amber_hal": 15.4,
+        "amber_cog": 1.2,
+        "pope_adv_accuracy": 0.8486666666666667,
+        "pope_adv_precision": 0.9047987616099071
+      },
+      "protocol": {
+        "evaluation_status": "completed",
+        "budget_unit": "attempts",
+        "training_target_attempts": 1000,
+        "training_target_updates": null,
+        "training_counts": {
+          "attempted": 1000,
+          "updated": 943,
+          "skipped": 57
+        },
+        "canonicalize_uncertainty": true,
+        "feedback_routing": "split_nll_kl",
+        "routing_protocol": {
+          "correction": "positive_NLL_descent_and_negative_NLL_ascent_with_original_modulation",
+          "retention": "full_vocabulary_KL_frozen_original_to_student_on_aligned_positive_tokens",
+          "eligibility": "nonempty_all_supported_no_unresolved_or_rejected_candidates_complete_alignment",
+          "uncertain": "skip_not_clean",
+          "retention_kl_coefficient": 0.1,
+          "correction_max_update_norm": 0.01,
+          "retention_max_update_norm": 0.001,
+          "optimizer": "shared_original_AdamW",
+          "generation": "current_student_online",
+          "eos": "vocabulary_candidate_only_no_added_terminal_positions"
+        },
+        "routing_counts": {
+          "correction_attempts": 551,
+          "correction_updates": 547,
+          "correction_skipped": 4,
+          "retention_attempts": 397,
+          "retention_updates": 396,
+          "retention_skipped": 1,
+          "skipped_feedback_attempts": 52
+        },
+        "optimizer": {
+          "name": "projected_adamw",
+          "lr": 0.002,
+          "betas": [
+            0.9,
+            0.999
+          ],
+          "eps": 1e-08,
+          "weight_decay": 0.0,
+          "max_actual_update_norm": 0.01
+        },
+        "scope": {
+          "qa": 90,
+          "mmhal": 96,
+          "pope_adversarial": 3000,
+          "amber_generative": 1004,
+          "object": 300
+        },
+        "judge": {
+          "model": "deepseek-flash",
+          "endpoint": "https://api.deepseek.com",
+          "thinking": "disabled"
+        },
+        "batch_size": 16,
+        "generation": {
+          "temperature": 0.0,
+          "image_aspect_ratio": "pad",
+          "conv_mode": "llava_v1",
+          "precision": "bf16",
+          "caption_max_new_tokens": 1024,
+          "pope_max_new_tokens": 64
+        },
+        "sources_sha256": {
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_questions.jsonl": "2a77196696b5602b544244ace9aeac21300513be85b5e53eb2414d00cddbe1c7",
+          "/root/autodl-tmp/data/eval/mmhal/response_template.json": "28ed24e19ffef292597c35f1dad37760b2e0a088b3b40ca3b50f105fc1b951bb",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_adversarial.jsonl": "44bfb0b27f0d438e15164be7fea25addf46d31885be46e15af02fa7ffaa48b60",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/query/query_generative.json": "b7e4c36596126ee36d2c3922638b7fa98743c26efda78fea2315f4425258d087",
+          "/root/MVPG/eval_llava_rlhf_coco/object_hal/obj_halbench_300_with_image.jsonl": "e89c705f3cdebc35b7863878e059c88a97506767b87ad17014d58428ce6547a7",
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_gpt4_answer.jsonl": "5fd1a760483fb54e62a717a406add8a986f3e03a40d037b5d6515828cc90dbc5",
+          "/root/MVPG/eval_llava_rlhf_coco/table/caps_boxes_coco2014_val_80.jsonl": "818d3df2b52784699bbdc129b6bc68e035d78ff8f5093c3e2ce5e0f726549b15",
+          "/root/MVPG/eval_llava_rlhf_coco/table/rule.json": "dd7345a44ce9f7a24e51a30ee030cdab32346f9d08e3359c80545ff1312b1e07",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/annotations.json": "db22a436c4836fbb295e60b4e80d519573077579fb7032f01b193c1bd022b797",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/relation.json": "c4c1491e9bbc3209abc1888c12a1bf8413bdbab8a0d8be04b990a2e7680cf23e",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/safe_words.txt": "f92cf1123f4578a2630832fac3e6ac4de36212ea55859d3bed4fd233723f4043",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/metrics.txt": "2fbe2ee584d10e7ce0a568a4902d3d2296727d45f761bf091dd35c4e4b5bc6ac"
+        },
+        "adapter_sha256": {
+          "adapter_config.json": "71191b0d11483cdb55cfabefe7607292dca5835ea40ee538929aa86b862928a4",
+          "adapter_model.bin": "2fd8e5369b983f81d26b3af90ca7a84a55d5a314741388a5cc6c038a57db3a25"
+        },
+        "object_hal_scoring": "DeepSeek object extraction",
+        "local_source_commit": "5480f46dbe841316fb9d7a755d714bca666e1db5",
+        "comparability_note": "One final snapshot after exactly1000 committed image-generation attempts; steps counts all actual optimizer updates, including correction and retention; routing_counts distinguishes them. DeepSeek diagnostic judge; AMBER generative and POPE adversarial only. No fresh base evaluation in this run."
+      },
+      "source": {
+        "summary": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_1000attempt_20261105/evaluation/results.json",
+        "results_json": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_1000attempt_20261105/evaluation/results.json",
+        "results_sha256": "1d36a9bd55b91c8a2009d4a07a16a9e56dc6ae6de4285caa7649c68a87883079",
+        "training_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_1000attempt_20261105/train/manifest.json",
+        "training_manifest_sha256": "2d720d551a952bcc3d56ad73ab131ee77aab96f02e07225f6f0503cee0da3edf",
+        "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_1000attempt_20261105/train/checkpoint-000943-attempt-00001000",
+        "evaluation_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_1000attempt_20261105/evaluation/details/protocol.json",
+        "evaluation_manifest_sha256": "9c714d8674c8322d049dc7e8fac53a7e0a315adc63a381492558e0d96dd42d4f",
+        "local_results": "output/current/parent1000/evaluation/results.json",
+        "local_results_sha256": "1d36a9bd55b91c8a2009d4a07a16a9e56dc6ae6de4285caa7649c68a87883079",
+        "original_local_results": "output/faithscore_routedkl_setup_20261105/evaluation/results.json"
+      },
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 63.15555555555556,
+          "mean_characters": 360.25555555555553,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 18.25,
+          "mean_characters": 96.04166666666667,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.4306666666666668,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 47.069721115537845,
+          "mean_characters": 257.06175298804783,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 86.96666666666667,
+          "mean_characters": 486.63666666666666,
+          "empty_answers": 0
+        }
+      }
+    },
+    {
+      "run_id": "faithscore_routedkl_coco7b_5000attempt_20261106_final_eval",
+      "method": "FaithScore answer-routed NLL correction + clean-answer KL retention / continuation 1000 to 5000 inference attempts",
+      "model": "LLaVA-v1.5-7B",
+      "steps": 4418,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 11.0,
+        "object_hal_chairi": 5.96,
+        "mmhal_avg_score": 2.6770833333333335,
+        "mmhal_hallucination_rate": 0.46875,
+        "amber_chair": 2.5,
+        "amber_cover": 44.0,
+        "amber_hal": 11.5,
+        "amber_cog": 0.8,
+        "pope_adv_accuracy": 0.8486666666666667,
+        "pope_adv_precision": 0.9066874027993779
+      },
+      "protocol": {
+        "evaluation_status": "completed",
+        "directly_comparable_to_paper": false,
+        "scope": {
+          "qa": 90,
+          "mmhal": 96,
+          "pope_adversarial": 3000,
+          "amber_generative": 1004,
+          "object": 300
+        },
+        "data_root": "/root/autodl-tmp/data/eval",
+        "generation": {
+          "temperature": 0.0,
+          "image_aspect_ratio": "pad",
+          "conv_mode": "llava_v1",
+          "precision": "bf16",
+          "caption_max_new_tokens": 1024,
+          "pope_max_new_tokens": 64
+        },
+        "batch_size": 16,
+        "judge": {
+          "model": "deepseek-flash",
+          "endpoint": "https://api.deepseek.com",
+          "thinking": "disabled"
+        },
+        "judge_endpoint": "https://api.deepseek.com",
+        "judge_thinking": "disabled",
+        "sources_sha256": {
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_questions.jsonl": "2a77196696b5602b544244ace9aeac21300513be85b5e53eb2414d00cddbe1c7",
+          "/root/autodl-tmp/data/eval/mmhal/response_template.json": "28ed24e19ffef292597c35f1dad37760b2e0a088b3b40ca3b50f105fc1b951bb",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_adversarial.jsonl": "44bfb0b27f0d438e15164be7fea25addf46d31885be46e15af02fa7ffaa48b60",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/query/query_generative.json": "b7e4c36596126ee36d2c3922638b7fa98743c26efda78fea2315f4425258d087",
+          "/root/MVPG/eval_llava_rlhf_coco/object_hal/obj_halbench_300_with_image.jsonl": "e89c705f3cdebc35b7863878e059c88a97506767b87ad17014d58428ce6547a7",
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_gpt4_answer.jsonl": "5fd1a760483fb54e62a717a406add8a986f3e03a40d037b5d6515828cc90dbc5",
+          "/root/MVPG/eval_llava_rlhf_coco/table/caps_boxes_coco2014_val_80.jsonl": "818d3df2b52784699bbdc129b6bc68e035d78ff8f5093c3e2ce5e0f726549b15",
+          "/root/MVPG/eval_llava_rlhf_coco/table/rule.json": "dd7345a44ce9f7a24e51a30ee030cdab32346f9d08e3359c80545ff1312b1e07",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/annotations.json": "db22a436c4836fbb295e60b4e80d519573077579fb7032f01b193c1bd022b797",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/relation.json": "c4c1491e9bbc3209abc1888c12a1bf8413bdbab8a0d8be04b990a2e7680cf23e",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/safe_words.txt": "f92cf1123f4578a2630832fac3e6ac4de36212ea55859d3bed4fd233723f4043",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/metrics.txt": "2fbe2ee584d10e7ce0a568a4902d3d2296727d45f761bf091dd35c4e4b5bc6ac"
+        },
+        "implementation_sha256": {
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_review.py": "6eaa69df1c2505dd60f827dc4b37ac469c693a30b6566a3743d97fd3b839d318",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_review_bench.py": "d81e9d535b78eb5267edb833969e91e078574393d68ce60340f604c4e47d7bc1",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_pope.py": "04997dfcc78774115ee012f71625b3bb7d992f58ab41a079f29962d99a792eeb",
+          "/root/MVPG/eval_llava_rlhf_coco/model_qa.py": "3e6b1c2ad90f5db22267ea7abe90beb671a357b2e6bb173da929a7f84399ac90",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_ds.py": "08a18e7c1a911eb0b6f77619c22da698d2c7f4847c573a6df68d4c20aee74e56",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_logit.py": "23b56c9bd2e35fefce052c0b3cb9dcb0385dab8094226b8d0fedd3e41084449f",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_science.py": "877a7b93246717b9305b403838acec2b82da9697bce18519882e6eb18543a103",
+          "/root/MVPG/eval_llava_rlhf_coco/qa_baseline_gpt35.py": "f10aee9bce58619a097d3dfb29335b4b437872a4d482f350b614b248622eaca7",
+          "/root/MVPG/eval_llava_rlhf_coco/summarize_eval_pope.py": "81fe0193ccdf3378f3db93de59dd89d52d2dd7f523be201ef9c0cd1f423f24a2",
+          "/root/MVPG/eval_llava_rlhf_coco/summarize_gpt_mmhal.py": "b46b7afae94c8adff2e0220ff5bb55afd4c0e26df172c0d0611651e7eb76fec1",
+          "/root/MVPG/eval_llava_rlhf_coco/summarize_gpt_obj_halbench_review.py": "2c07900159a4a339d5942719a5359c0bfa614dd2ce61c172c83f55954b619621",
+          "/root/MVPG/eval_llava_rlhf_coco/summarize_gpt_review.py": "8771dfa2c7847d11bdf9825d2af058a7f21991fc34b54260b1d740a72bb95344",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_mmhal.py": "8d54109231c030caf71b554c0253c7f40c47f940d094095af83cf01d7e5ee826",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa_objectHal.py": "fffbb6d39c9c6a1152ec587317b0149bac145e0d138e63abea6e450462e42376",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_generate.py": "032aae1776a4f3035fb6017966e2a705ed75e71e61fe1bb56e84403deaca2e7a",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_mmhal.py": "8c2a22c8eb6f4632dc0b31eb2cab5f708ce984d8661324a294f85bcd91e18ebd",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_obj_halbench.py": "4ff0367f21fd251afcb3231e648cabdeadf64453d27b07b55b873b8c47b4172b",
+          "/root/MVPG/eval_llava_rlhf_coco/eval_gpt_review_visual.py": "52883544a7e378311fa29c805f4b9e3e224a58c2be597bb26b46cffc541e077d",
+          "/root/MVPG/eval_llava_rlhf_coco/model_vqa.py": "85e006d9d769780b02e40e47bdbcdbd14e7fb7b9a75d90311a484b5c524bfd01",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_eval.py": "d0ee138578533321f3857693c81c39eabbf8aaf2ba4d5add22520decdeb3b944",
+          "/root/MVPG/run/evaluate_retention.py": "8acdb1c3bf8bbf392d9c6a6db1b1aff304c92c9ec7dc21291069855e877c6f65",
+          "/root/MVPG/run/evaluate_checkpoint.py": "ddfce17113836e93395b03b2908ea2c77661fdce9181b44a53c5dcc60547f266",
+          "/root/MVPG/run/summarize_eval_results.py": "540150bfd73602764078092af650bc6e2e2159dc80f345431bf37a92ddd7f57b",
+          "/root/MVPG/mvpg_run/eval_batch.py": "5884e0aa25eed994b3e5efa75fc99b8e593d85b999e66ec1d2b3a927d6ab21da",
+          "/root/MVPG/mvpg_run/llava_inference.py": "c3144963e924e44b94cd48adf79599c19dd5b5058e0022fec08eca1eb01a2457"
+        },
+        "adapter_sha256": {
+          "adapter_config.json": "20362b059b0a839cd799983f6d5a44d989b17084ce5fabf726d912706a0c1e4c",
+          "adapter_model.bin": "52f21edff9ab69f862849f0ca18d46df33d9efc6c157236b328e9727597bcc59"
+        },
+        "model_path": "/root/autodl-tmp/cache/llava-v1.5-7b",
+        "checkpoint_step_unit": "successful_updates",
+        "response_lengths": {
+          "qa": {
+            "count": 90,
+            "mean_words": 64.95555555555555,
+            "mean_characters": 377.8777777777778,
+            "empty_answers": 0
+          },
+          "mmhal": {
+            "count": 96,
+            "mean_words": 23.46875,
+            "mean_characters": 129.13541666666666,
+            "empty_answers": 0
+          },
+          "pope": {
+            "count": 3000,
+            "mean_words": 1.0,
+            "mean_characters": 2.4286666666666665,
+            "empty_answers": 0
+          },
+          "amber": {
+            "count": 1004,
+            "mean_words": 59.050796812749006,
+            "mean_characters": 334.3247011952191,
+            "empty_answers": 0
+          },
+          "object": {
+            "count": 300,
+            "mean_words": 88.78333333333333,
+            "mean_characters": 514.4833333333333,
+            "empty_answers": 0
+          }
+        },
+        "object_hal_scoring": "DeepSeek object extraction",
+        "training_counts": {
+          "attempted": 5000,
+          "updated": 4418,
+          "skipped": 582
+        },
+        "budget_unit": "attempts",
+        "training_target_attempts": 5000,
+        "feedback_routing": "split_nll_kl",
+        "routing_counts": {
+          "correction_attempts": 1379,
+          "correction_updates": 1354,
+          "correction_skipped": 25,
+          "retention_attempts": 3065,
+          "retention_updates": 3064,
+          "retention_skipped": 1,
+          "skipped_feedback_attempts": 556
+        },
+        "answer_routing": {
+          "correction_objective": "positive_nll_and_negative_nll_ascent_with_modulation",
+          "retention_reference_kl": {
+            "direction": "reference_to_student",
+            "reference_policy": "original_frozen_base_without_lora",
+            "vocabulary": "full",
+            "positions": "aligned_positive_response_tokens_only",
+            "temperature": 1.0,
+            "eos": "included_in_vocabulary_no_additional_target_positions",
+            "retention_guarantee": "local_first_order_only_not_a_finite_step_kl_bound"
+          },
+          "retention_kl_coefficient": 0.1,
+          "retention_max_update_norm": 0.001,
+          "retention_coefficient_policy": "multiply_KL_and_scale_actual_delta_cap",
+          "optimizer_state": "shared_original_optimizer_moments",
+          "gate": "nonempty_all_supported_positive_weight_no_rejected_or_unresolved_claims",
+          "retention_alignment": "no_boundary_crossing_truncated_or_unresolved_claims"
+        },
+        "feedback_status_counts": {
+          "has_negative_claims": 1379,
+          "all_claims_supported": 3595,
+          "unresolved_without_negative": 26
+        },
+        "training_settings": {
+          "mode": "modulated",
+          "lr": 0.002,
+          "alpha": 1.0,
+          "beta": 1.0,
+          "max_update_norm": 0.01,
+          "seed": 42,
+          "image_root": "/root/MVPG",
+          "max_new_tokens": 256,
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "allow_whole_claim_negative": true,
+          "skip_no_negative": false,
+          "audit_loss_change": true,
+          "optimizer": {
+            "name": "adamw",
+            "lr": 0.002,
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "weight_decay": 0.0,
+            "update_policy": "modulated_gradient_adamw_actual_delta_projection"
+          },
+          "audit_forward_mode": "grad_enabled_before_and_after",
+          "budget_unit": "attempts",
+          "target_attempts": 5000,
+          "recoverable_decomposition_failure": "committed_skip_without_labels",
+          "checkpoint_every_attempts": 100,
+          "feedback_routing": "split_nll_kl",
+          "answer_routing": {
+            "correction_objective": "positive_nll_and_negative_nll_ascent_with_modulation",
+            "retention_reference_kl": {
+              "direction": "reference_to_student",
+              "reference_policy": "original_frozen_base_without_lora",
+              "vocabulary": "full",
+              "positions": "aligned_positive_response_tokens_only",
+              "temperature": 1.0,
+              "eos": "included_in_vocabulary_no_additional_target_positions",
+              "retention_guarantee": "local_first_order_only_not_a_finite_step_kl_bound"
+            },
+            "retention_kl_coefficient": 0.1,
+            "retention_max_update_norm": 0.001,
+            "retention_coefficient_policy": "multiply_KL_and_scale_actual_delta_cap",
+            "optimizer_state": "shared_original_optimizer_moments",
+            "gate": "nonempty_all_supported_positive_weight_no_rejected_or_unresolved_claims",
+            "retention_alignment": "no_boundary_crossing_truncated_or_unresolved_claims"
+          },
+          "retention_kl_coefficient": 0.1,
+          "retention_max_update_norm": 0.001,
+          "initial_checkpoint": {
+            "path": "/root/autodl-tmp/output/claim_feedback_faithscore_coco7b_5000step_20261104/train/checkpoint-000000",
+            "state_sha256": "8f2472ffe3ea0ca79bffafa4eb20f0369a859e3a5a52cd526851072a919a8227",
+            "files_sha256": {
+              "README.md": "6344e3be4654e0a583281e98c59107a52347ab6a0693c583914bf2e1e6609b92",
+              "adapter_config.json": "5bc0cb30acf9a20e2256763dd72328bd483df93180891c956148c1cb44907c80",
+              "adapter_model.bin": "1f34be47b29488ccaf9256452b76274d8e194b54a68ed98824c590eafd90c494",
+              "history.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "rng_state.pt": "74e8f815b1e309be95a66f7b209c0d8a6d40dbd6e8bb0d5c710534ad7bb2faad",
+              "special_tokens_map.json": "719833ff26ac897a3ec8ed946028a135de2a351470af59b4008744ab1f0ee9b7",
+              "tokenizer.model": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+              "tokenizer_config.json": "da2c5ff5f88052d5c491271c31f6f4a8f24b41764096a320c6ca53ef84f11b27"
+            }
+          }
+        },
+        "training_status": "completed",
+        "training_target_updates": null,
+        "continuation": {
+          "schema": "sealed_online_attempt_continuation_v1",
+          "parent_checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_1000attempt_20261105/train/checkpoint-000943-attempt-00001000",
+          "parent_state_sha256": "14120753cfedb6792ac2d181d919c63727e6ba94acb1dfdaca9cc5dc3bb19ba5",
+          "parent_plan": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_1000attempt_20261105/train/plan.json",
+          "parent_plan_sha256": "e1f9e65aa6554314eec9da4dc6760fbba5340f47354b198a7c8cd0258368bb9b",
+          "parent_source_sha256": {
+            "run/train_faithscore_online.py": "a2dcfeac516375e45c8163a5f0d8b32e770aef234d184489ce85ce6ecaa774c5",
+            "mvpg_run/claim_feedback/online_training.py": "6edf0736974393843d8515f7ab735fc9cc3a19078e8b65e0e05f5657395222cb",
+            "mvpg_run/claim_feedback/faithscore_runtime.py": "d98f80c20f30fbdc7838416ce5fede8fc03f0641085cde974cf7512991b6f238",
+            "mvpg_run/claim_feedback/faithscore_feedback.py": "e888c595e46993ede665c7b387a0e483f355de40f8fa5e0e332e7b8dbc987c32",
+            "mvpg_run/claim_feedback/faithscore_verifier.py": "1bf9d1c865243104652d1941a020e4a46c89b841001a0e02c3785f6b2e3db32b",
+            "mvpg_run/claim_feedback/optimization.py": "6b20f9e2bc3bac4dcce3e3f3307442188b87a74547dade33ba60a0210cc10554",
+            "mvpg_run/claim_feedback/backends.py": "c294b1f9094c251bf5d4248539757ed6dc20f00d258b77c793d419196fe0fb12",
+            "mvpg_run/claim_feedback/data.py": "134aed6c76c2b4daaab1ceaa51f944fbd8249a99d7117656ae575535ed9e18af",
+            "mvpg_run/llava_inference.py": "c3144963e924e44b94cd48adf79599c19dd5b5058e0022fec08eca1eb01a2457",
+            "mvpg_run/claim_feedback/metrics.py": "08ca0765da4961e1f7cb9396c4ec0842e252129800ac80f569b92204c50287d1"
+          },
+          "source_sha256": {
+            "run/train_faithscore_online.py": "60cecb9384c8241482383f64c69a3b93514df41a2877a65e1ffa018940a02164",
+            "mvpg_run/claim_feedback/online_training.py": "bc6cbb654e22ccaadba7bceb9e1f482b3a5cc2672fee8ba1ff2a5cff09a97e08",
+            "mvpg_run/claim_feedback/faithscore_runtime.py": "d98f80c20f30fbdc7838416ce5fede8fc03f0641085cde974cf7512991b6f238",
+            "mvpg_run/claim_feedback/faithscore_feedback.py": "e888c595e46993ede665c7b387a0e483f355de40f8fa5e0e332e7b8dbc987c32",
+            "mvpg_run/claim_feedback/faithscore_verifier.py": "1bf9d1c865243104652d1941a020e4a46c89b841001a0e02c3785f6b2e3db32b",
+            "mvpg_run/claim_feedback/optimization.py": "6b20f9e2bc3bac4dcce3e3f3307442188b87a74547dade33ba60a0210cc10554",
+            "mvpg_run/claim_feedback/backends.py": "c294b1f9094c251bf5d4248539757ed6dc20f00d258b77c793d419196fe0fb12",
+            "mvpg_run/claim_feedback/data.py": "134aed6c76c2b4daaab1ceaa51f944fbd8249a99d7117656ae575535ed9e18af",
+            "mvpg_run/llava_inference.py": "c3144963e924e44b94cd48adf79599c19dd5b5058e0022fec08eca1eb01a2457",
+            "mvpg_run/claim_feedback/metrics.py": "08ca0765da4961e1f7cb9396c4ec0842e252129800ac80f569b92204c50287d1",
+            "mvpg_run/claim_feedback/routing_windows.py": "c066fcc385d7dd7fa697e49311f260a8fceeba1672f861219836b05949336b60"
+          },
+          "source_changes": {
+            "mvpg_run/claim_feedback/online_training.py": {
+              "parent": "6edf0736974393843d8515f7ab735fc9cc3a19078e8b65e0e05f5657395222cb",
+              "current": "bc6cbb654e22ccaadba7bceb9e1f482b3a5cc2672fee8ba1ff2a5cff09a97e08"
+            },
+            "mvpg_run/claim_feedback/routing_windows.py": {
+              "parent": null,
+              "current": "c066fcc385d7dd7fa697e49311f260a8fceeba1672f861219836b05949336b60"
+            },
+            "run/train_faithscore_online.py": {
+              "parent": "a2dcfeac516375e45c8163a5f0d8b32e770aef234d184489ce85ce6ecaa774c5",
+              "current": "60cecb9384c8241482383f64c69a3b93514df41a2877a65e1ffa018940a02164"
+            }
+          },
+          "start_counts": {
+            "attempted": 1000,
+            "updated": 943,
+            "skipped": 57
+          },
+          "parent_target_attempts": 1000,
+          "target_attempts": 5000,
+          "checkpoint_every": 500,
+          "restored": [
+            "adapter",
+            "shared_optimizer_moments_and_step",
+            "rng",
+            "history",
+            "cumulative_image_cursor"
+          ],
+          "parent_artifacts": "remain_in_parent_directory_not_copied",
+          "start_routing_counts": {
+            "correction_attempts": 551,
+            "correction_updates": 547,
+            "correction_skipped": 4,
+            "retention_attempts": 397,
+            "retention_updates": 396,
+            "retention_skipped": 1,
+            "skipped_feedback_attempts": 52
+          }
+        },
+        "routing_windows": {
+          "start_attempt": 1000,
+          "window_size": 100,
+          "scope": "new_committed_attempts_only_no_parent_backfill"
+        }
+      },
+      "source": {
+        "summary": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/results.json",
+        "results_json": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/results.json",
+        "results_sha256": "4dc24b3c207fd69562fadcb472550a44b8ca297a83f2fb564321fb9d46790f0a",
+        "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/checkpoint-004418-attempt-00005000",
+        "adapter_sha256": {
+          "adapter_config.json": "20362b059b0a839cd799983f6d5a44d989b17084ce5fabf726d912706a0c1e4c",
+          "adapter_model.bin": "52f21edff9ab69f862849f0ca18d46df33d9efc6c157236b328e9727597bcc59"
+        },
+        "protocol": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/protocol.json",
+        "evaluation_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/protocol.json",
+        "evaluation_manifest_sha256": "ec9bddeea7bcb8177221f2c3e895fd3853c4d61ab035aab755a8edb93bf99ea6",
+        "status_json": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/status.json",
+        "completed_stage_outputs_sha256": {
+          "qa_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/qa.jsonl": "b35483a463a34dff5a22bf0182f54c8cbb46b1dd49c3b9a36160c18f611bff1b"
+          },
+          "mmhal_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/mmhal.jsonl": "a49bfe8ead9bac55d9d0d177744c4a2358c04d42d429377db1bd405701440811"
+          },
+          "pope_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/pope.jsonl": "2bc6e715d3b87ad2c36882bb0124562a49cbaadbdc5e04ae3072770b65597a22"
+          },
+          "amber_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/amber.jsonl": "e66e1c1e0b605aa38dfc0af825d4124ffe995f5eaa40dd6e7f91ede886007d15"
+          },
+          "object_generate": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/answers/object.jsonl": "dc12e33a96965af5b81205252f9d98bf1a6b200388398ba9b9817d8c3f4dda54"
+          },
+          "qa_review": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/qa.jsonl": "464a00a9fff8496e4467e14718cc2bb4b3e830b45c31f3d220f61756f3ce5b12",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/qa.jsonl.meta.json": "1973c1791e78f7a44dc2122d4826836bd67fa98ed5528d2fd8f5b647c2cf1a84"
+          },
+          "qa_score": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/qa_score.log": "4d26ee0bc55d08a1204251cfd933f59f94b41509c90537e3640a3a82ba41f9ee"
+          },
+          "mmhal_score": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/mmhal.jsonl": "61d784ceb8f98ae4025f7a819dec8235c26737c198ed5ff9bd27bb41c4bad86c",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/mmhal.jsonl.meta.json": "63a2b7cd7636829e840c2fd2fae04b60e4ee93b82e091854721ee1628cb8a9cb",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/mmhal_score.log": "152958f70da1ae9c50fbc400dcecdc9ad1a346627f2696d9bf4008431d9d0602"
+          },
+          "pope_score": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/pope_score.log": "fa679f316bca2bb29fdf793c2505cbad10d89bd3b82933f4a02c0bfe4b0f4a59"
+          },
+          "amber_score": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/amber_score.log": "8ca1117200a52c96d4ad78efb26716218ae71ea5070b7e60fc85f0dc9b6a97b4"
+          },
+          "object_score_local": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/object_local.json": "c6485016c6cdafababc8f604d4e8bde2f0bd16e79cda252c6a424a7246378214",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/object_score_local.log": "1c543029aff289ede5292fc6f6698ea660e1c3f015b9ad880ea8dc7c6c0ac2cc"
+          },
+          "object_score_gpt": {
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/reviews/object_gpt.json": "3332a39baa970d0024eeca97608474a36cfd35d60481c0e969a3595fb753d343",
+            "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/evaluation/details/step-004418/logs/object_score_gpt.log": "aec64f83657661a5c326cb400ac777ea6c5f7c5cda556bfae2dc1348590aeb7d"
+          }
+        },
+        "training_snapshot": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/checkpoint-004418-attempt-00005000/online_state.json",
+        "training_snapshot_sha256": "cfc9562eec08afde9574c1d069a6a9c159971dabed1e8a395c0df18f3c6b57c5",
+        "training_manifest": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/manifest.json",
+        "training_manifest_sha256": "01fd2d24ae7a4ca150aad121c765e41e6399c2157b359aea76d21b88a715571f",
+        "training_plan": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/plan.json",
+        "training_plan_sha256": "562750e823041caf8313a824ee968e26798a245deddd662b7cae3fec8707efdd",
+        "routing_windows": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/routing_windows.json",
+        "routing_windows_sha256": "6820026f8d9e94303ab5ddedf28e5a0bb349724d8ef187923b957811bfbe78c5",
+        "local_results": "output/current/baseline/evaluation/results.json",
+        "local_results_sha256": "4dc24b3c207fd69562fadcb472550a44b8ca297a83f2fb564321fb9d46790f0a",
+        "original_local_results": "output/faithscore_routedkl_continuation_setup_20261106/evaluation/results.json"
+      },
+      "response_lengths": {
+        "qa": {
+          "count": 90,
+          "mean_words": 64.95555555555555,
+          "mean_characters": 377.8777777777778,
+          "empty_answers": 0
+        },
+        "mmhal": {
+          "count": 96,
+          "mean_words": 23.46875,
+          "mean_characters": 129.13541666666666,
+          "empty_answers": 0
+        },
+        "pope": {
+          "count": 3000,
+          "mean_words": 1.0,
+          "mean_characters": 2.4286666666666665,
+          "empty_answers": 0
+        },
+        "amber": {
+          "count": 1004,
+          "mean_words": 59.050796812749006,
+          "mean_characters": 334.3247011952191,
+          "empty_answers": 0
+        },
+        "object": {
+          "count": 300,
+          "mean_words": 88.78333333333333,
+          "mean_characters": 514.4833333333333,
+          "empty_answers": 0
+        }
+      }
+    },
+    {
+      "run_id": "sa1b7b_modulated_100step_seed42_deepseekflash",
+      "method": "claim_feedback/modulated",
+      "model": "llava-v1.5-7b",
+      "steps": 100,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 47.33,
+        "object_hal_chairi": 25.83,
+        "mmhal_avg_score": 2.4270833333333335,
+        "mmhal_hallucination_rate": 0.5729166666666666,
+        "amber_chair": 7.7,
+        "amber_cover": 51.4,
+        "amber_hal": 33.8,
+        "amber_cog": 4.2,
+        "pope_adv_accuracy": 0.8506666666666667,
+        "pope_adv_precision": 0.9046153846153846
+      },
+      "protocol": {
+        "directly_comparable_to_paper": false,
+        "amber_yes_no_parsing": "strict",
+        "object_hal_scoring": "gpt",
+        "comparability_note": "Paper results are references, not this project's reproduction; check judges, datasets, extraction and inference settings before comparison.",
+        "training_data": "SA1B_5_threshold; 256 generated-feedback images; 100 unique updated images; independent 16-image calibration",
+        "training_feedback_reported": "DiscoSG + FG-CLIP2 automatic weak feedback; no external response preference pairs",
+        "batch_size": "16",
+        "judge_thinking": "disabled",
+        "sources_sha256": {
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_questions.jsonl": "2a77196696b5602b544244ace9aeac21300513be85b5e53eb2414d00cddbe1c7",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/query/query_all.json": "127680ae61f7d4a92d2f7f07a8deaec07f0689b194d2c7c0f41ead7bd2c5bcf5",
+          "/root/MVPG/eval_llava_rlhf_coco/object_hal/obj_halbench_300_with_image.jsonl": "e89c705f3cdebc35b7863878e059c88a97506767b87ad17014d58428ce6547a7",
+          "/root/autodl-tmp/data/eval/mmhal/response_template.json": "28ed24e19ffef292597c35f1dad37760b2e0a088b3b40ca3b50f105fc1b951bb",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_random.jsonl": "ac25245170b975a5bdf9080b23fd431dfe6be458bc038259c1f4f09a6bef7994",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_popular.jsonl": "fa3a986eb3d586ceb527371112ad7170f398835cbe0a3f08a7e888771dbd8bd6",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_adversarial.jsonl": "44bfb0b27f0d438e15164be7fea25addf46d31885be46e15af02fa7ffaa48b60"
+        },
+        "adapter_sha256": {
+          "adapter_config.json": "6de52a5d909c65e795ba88207b4b3d93fce2653c9970e3d31ac5f46e7eb393c2",
+          "adapter_model.bin": "32be19c6eea4d84d8014cb5f0d7334632195f6df3f61202d92df80afc6d5eab2"
+        },
+        "judge_endpoint": "https://api.deepseek.com",
+        "model_path": "/root/autodl-tmp/cache/llava-v1.5-7b",
+        "training_status": "complete",
+        "training_pool_sha256": "a4afd2dafa91c6057df03875c558e8021dd60370b138016ed7af6b447d231b6c",
+        "training_settings": {
+          "mode": "modulated",
+          "lr": 0.001,
+          "alpha": 1.0,
+          "beta": 1.0,
+          "max_update_norm": 0.001,
+          "epochs": 3,
+          "max_steps": 768,
+          "max_updates": 100,
+          "checkpoint_every": 25,
+          "seed": 42,
+          "image_root": "/root/MVPG",
+          "allow_whole_claim_negative": false,
+          "audit_loss_change": true
+        },
+        "training_counts": {
+          "attempted": 109,
+          "updated": 100,
+          "skipped": 9
+        },
+        "training_pool_records": 256,
+        "mmhal_metrics_precision": "recomputed from 96 original reviews"
+      },
+      "source": {
+        "summary": "/root/autodl-tmp/output/claim_feedback_sa1b_7b_100step_20261102/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json",
+        "summary_sha256": "37b6e5179b35e8893dfb438df3ac049819caba8d572d51dc7b31903022616411",
+        "evaluation_manifest": "/root/autodl-tmp/output/claim_feedback_sa1b_7b_100step_20261102/evaluation/logs/sa1b7b_modulated_100step_seed42_deepseekflash/manifest.json",
+        "evaluation_manifest_sha256": "3435ca5f59e017e64f3db0b800c40a93dafe906d00dab33c4d753a5b686a5055",
+        "training_manifest": "/root/autodl-tmp/output/claim_feedback_sa1b_7b_100step_20261102/train/manifest.json",
+        "training_manifest_sha256": "9378ea29c1805389bc636269e58a8da86ef2797dbbf6a4e9569bfcd96542563b",
+        "mmhal_reviews": "/root/autodl-tmp/output/claim_feedback_sa1b_7b_100step_20261102/evaluation/mmhal_bench/review/review-file-sa1b7b_modulated_100step_seed42_deepseekflash.jsonl",
+        "mmhal_reviews_sha256": "e6c58cef20e7e21f718f0c6cbcef7ed826e2d5d42c25a6c65de49de9c08481e7",
+        "local_results": "output/archive/experiments/remote_sa1b_100step_20261102/evaluation_artifacts/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json",
+        "local_results_sha256": "37b6e5179b35e8893dfb438df3ac049819caba8d572d51dc7b31903022616411",
+        "original_local_results": "output/remote_sa1b_100step_20261102/evaluation_artifacts/evaluation/summary_sa1b7b_modulated_100step_seed42_deepseekflash.json"
+      },
+      "response_lengths": {}
+    },
+    {
+      "run_id": "sa1b7b_modulated_5000step_seed42_deepseekflash",
+      "method": "claim_feedback/modulated",
+      "model": "llava-v1.5-7b",
+      "steps": 5000,
+      "judge": "deepseek-flash",
+      "status": "complete",
+      "metrics": {
+        "object_hal_chairs": 53.33,
+        "object_hal_chairi": 27.39,
+        "mmhal_avg_score": 2.3333333333333335,
+        "mmhal_hallucination_rate": 0.59375,
+        "amber_chair": 8.4,
+        "amber_cover": 52.6,
+        "amber_hal": 38.5,
+        "amber_cog": 4.5,
+        "pope_adv_accuracy": 0.851,
+        "pope_adv_precision": 0.8979591836734694
+      },
+      "protocol": {
+        "directly_comparable_to_paper": false,
+        "amber_yes_no_parsing": "strict",
+        "object_hal_scoring": "gpt",
+        "comparability_note": "Paper results are references, not this project's reproduction; check judges, datasets, extraction and inference settings before comparison.",
+        "training_data": "SA1B_5_threshold; fixed256 automatic-feedback pool;238 unique updated records; cumulative5000 resumed from100",
+        "training_feedback_reported": "Official DiscoSG object claims + calibrated global-short FGCLIP weak support",
+        "batch_size": "16",
+        "judge_thinking": "disabled",
+        "sources_sha256": {
+          "/root/MVPG/eval_llava_rlhf_coco/llava/qa90_questions.jsonl": "2a77196696b5602b544244ace9aeac21300513be85b5e53eb2414d00cddbe1c7",
+          "/root/MVPG/eval_llava_rlhf_coco/AMBER_data/query/query_all.json": "127680ae61f7d4a92d2f7f07a8deaec07f0689b194d2c7c0f41ead7bd2c5bcf5",
+          "/root/MVPG/eval_llava_rlhf_coco/object_hal/obj_halbench_300_with_image.jsonl": "e89c705f3cdebc35b7863878e059c88a97506767b87ad17014d58428ce6547a7",
+          "/root/autodl-tmp/data/eval/mmhal/response_template.json": "28ed24e19ffef292597c35f1dad37760b2e0a088b3b40ca3b50f105fc1b951bb",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_random.jsonl": "ac25245170b975a5bdf9080b23fd431dfe6be458bc038259c1f4f09a6bef7994",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_popular.jsonl": "fa3a986eb3d586ceb527371112ad7170f398835cbe0a3f08a7e888771dbd8bd6",
+          "/root/MVPG/eval_llava_rlhf_coco/pope/coco_pope_adversarial.jsonl": "44bfb0b27f0d438e15164be7fea25addf46d31885be46e15af02fa7ffaa48b60"
+        },
+        "adapter_sha256": {
+          "adapter_config.json": "3bf383ccdfa455425b6fdedf368233a715458466b23468711b8357f00fe39e22",
+          "adapter_model.bin": "9f2c26286db77d8b63f808bcc2609d8ead5cdc993b9862f56d3f822c88327347"
+        },
+        "judge_endpoint": "https://api.deepseek.com",
+        "model_path": "/root/autodl-tmp/cache/llava-v1.5-7b",
+        "training_status": null,
+        "training_pool_sha256": "a4afd2dafa91c6057df03875c558e8021dd60370b138016ed7af6b447d231b6c",
+        "training_settings": {
+          "allow_whole_claim_negative": false,
+          "alpha": 1.0,
+          "audit_loss_change": true,
+          "beta": 1.0,
+          "checkpoint_every": 500,
+          "epochs": 100,
+          "image_root": "/root/MVPG",
+          "log_every": 100,
+          "lr": 0.001,
+          "max_steps": 25600,
+          "max_update_norm": 0.001,
+          "max_updates": 5000,
+          "mode": "modulated",
+          "seed": 42,
+          "tensorboard": true
+        },
+        "training_counts": {
+          "attempted": 5378,
+          "skipped": 378,
+          "updated": 5000
+        },
+        "training_pool_records": 256,
+        "mmhal_metrics_precision": "recomputed from 96 original reviews"
+      },
+      "source": {
+        "summary": "/root/autodl-tmp/output/claim_feedback_sa1b_7b_5000step_20261102/evaluation/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json",
+        "summary_sha256": "68ad170439e8de5ded8f30de6e0adbd45d1434b7501bee8f3f2231942222924f",
+        "evaluation_manifest": "/root/autodl-tmp/output/claim_feedback_sa1b_7b_5000step_20261102/evaluation/logs/sa1b7b_modulated_5000step_seed42_deepseekflash/manifest.json",
+        "evaluation_manifest_sha256": "e1d9ea9173371775a88852dde281e533b4b08fda7cc9750945053d290a2f556b",
+        "training_manifest": "/root/autodl-tmp/output/claim_feedback_sa1b_7b_5000step_20261102/train/checkpoint-005000/trainer_state.json",
+        "training_manifest_sha256": "d2daf7eb4c0421ab86182546ef8b4cfb354aed848009f75091c59d718d47595c",
+        "mmhal_reviews": "/root/autodl-tmp/output/claim_feedback_sa1b_7b_5000step_20261102/evaluation/mmhal_bench/review/review-file-sa1b7b_modulated_5000step_seed42_deepseekflash.jsonl",
+        "mmhal_reviews_sha256": "0402dbdbaae30995890593875f8ddcb4fd1386022c143ff8c243153f2bb2822d",
+        "local_results": "output/evaluations/benchmark_results/llava7b_step5000/details/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json",
+        "local_results_sha256": "68ad170439e8de5ded8f30de6e0adbd45d1434b7501bee8f3f2231942222924f",
+        "original_local_results": "output/benchmark_results/llava7b_step5000/details/summary_sa1b7b_modulated_5000step_seed42_deepseekflash.json"
+      },
+      "response_lengths": {}
+    }
+  ]
+}

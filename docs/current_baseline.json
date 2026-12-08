@@ -1,0 +1,39 @@
+{
+  "schema": "mvpg_current_baseline_v1",
+  "baseline_run_id": "faithscore_routedkl_coco7b_5000attempt_20261106_final_eval",
+  "student": "LLaVA-v1.5-7B",
+  "verifier": "LLaVA-v1.5-13B frozen FaithScore",
+  "counts": {
+    "attempted": 5000,
+    "updated": 4418,
+    "correction_updates": 1354,
+    "retention_updates": 3064,
+    "skipped": 582
+  },
+  "checkpoint": "/root/autodl-tmp/output/claim_feedback_faithscore_routedkl_coco7b_5000attempt_20261106/train/checkpoint-004418-attempt-00005000",
+  "adapter_sha256": {
+    "adapter_config.json": "20362b059b0a839cd799983f6d5a44d989b17084ce5fabf726d912706a0c1e4c",
+    "adapter_model.bin": "52f21edff9ab69f862849f0ca18d46df33d9efc6c157236b328e9727597bcc59"
+  },
+  "metrics": {
+    "object_hal_chairs": 11.0,
+    "object_hal_chairi": 5.96,
+    "mmhal_avg_score": 2.6770833333333335,
+    "mmhal_hallucination_rate": 0.46875,
+    "amber_chair": 2.5,
+    "amber_cover": 44.0,
+    "amber_hal": 11.5,
+    "amber_cog": 0.8,
+    "pope_adv_accuracy": 0.8486666666666667,
+    "pope_adv_precision": 0.9066874027993779
+  },
+  "judge": "deepseek-flash",
+  "source": "output/current/baseline/evaluation/results.json",
+  "training_configuration": "output/current/baseline/details/setup/experiment_config.json",
+  "routing_window_scope": {
+    "start_attempt": 1000,
+    "end_attempt": 5000,
+    "window_size": 100
+  },
+  "new_training_started": false
+}

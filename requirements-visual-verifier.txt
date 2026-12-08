@@ -1,0 +1,7 @@
+# Install in an isolated environment, never over the LLaVA training environment.
+# The cloud pilot inherits torch 2.8.0+cu128 through --system-site-packages.
+transformers==5.16.1
+accelerate==1.15.0
+sentencepiece>=0.1.99
+protobuf>=4
+Pillow>=10

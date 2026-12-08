@@ -14,7 +14,6 @@
 import json
 import math
 import sys
-import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # 项目根，便于直接运行本模块
@@ -28,6 +27,9 @@ from mvpg_run.fgclip2 import modeling_fgclip2 as _M
 
 # walk_type/short 文本最大 token 数（README：short captions -> max_length=64）
 TEXT_MAX_LEN = 64
+# walk_type/long 走 longtext 位置编码分支，position_embeddings 表长固定为 196，
+# 因此输入长度必须**恰为** 196（不足补 pad），不能沿用 short 的 64。
+LONG_TEXT_MAX_LEN = 196
 PATCH_SIZE = 16
 
 
@@ -113,13 +115,20 @@ class _SpTokenizer:
         self.eos_id = 1
 
     def __call__(self, texts, max_length=TEXT_MAX_LEN):
-        # 复刻官方 GemmaTokenizer：add_bos=False/add_eos=True -> ids + [eos]，
-        # 然后按 max_length 右截断、右填充（padding="max_length"）。
-        # 官方 tokenizer_config 的 model_input_names=["input_ids"]，默认不返回
-        # attention_mask，故此处只产出 input_ids（与 README get_text_features(**inputs) 一致）。
+        """README：lower + 右侧 padding 到 max_length + 末尾 eos。
+
+        **刻意不返回 attention_mask**，与官方口径一致：官方 tokenizer 的
+        `model_input_names` 只有 `input_ids`，README 推理示例是
+        `get_text_features(**caption_input)`（即 `attention_mask=None`）；
+        且 `Fgclip2TextTransformer.forward` 在 flash-attn 分支会强制把 mask 置 None。
+        FG-CLIP2 文本塔**无因果掩码**、池化取**最后一个 token**（右侧 padding 下恒为
+        pad 槽），该 pad 槽在训练时即充当聚合 query —— 额外传 mask 会屏蔽 pad key，
+        属于训练分布外的用法（实测可让余弦偏差达 0.155，足以改变排序）。
+        """
         ids_list = []
         for t in texts:
             ids = self.sp.encode(str(t).lower(), out_type=int)  # README 要求 lower
+            # 官方 GemmaTokenizer：add_eos=True 后整体按 max_length 右截断，再右填充
             ids = (ids + [self.eos_id])[:max_length]
             ids = ids + [self.pad_id] * (max_length - len(ids))
             ids_list.append(ids)
@@ -187,51 +196,46 @@ class FGChip:
         feats = []
         for i in range(0, len(texts), batch_size):
             tok = self.tokenizer(texts[i:i + batch_size])
-            for k, v in tok.items():
-                tok[k] = v.to(self.device)
             with torch.no_grad():
                 # 官方口径：只传 input_ids（不传 attention_mask），见 README get_text_features(**inputs)
                 feat = self.model.get_text_features(
-                    input_ids=tok["input_ids"], walk_type="short"
+                    input_ids=tok["input_ids"].to(self.device), walk_type="short"
                 )
             feats.append(feat)
         return F.normalize(torch.cat(feats, dim=0), p=2, dim=-1)
 
+    def encode_texts_walk(self, texts, walk_type="box", batch_size=32, max_length=None):
+        """按指定 walk_type（short/box/long）编码文本，返回原始（未归一化）特征。
 
-_load_lock = threading.Lock()
-_cache = {"model": None}
+        max_length 默认跟随 walk_type：long -> 196，其余 -> 64。
+        """
+        texts = list(texts)
+        if max_length is None:
+            max_length = LONG_TEXT_MAX_LEN if walk_type == "long" else TEXT_MAX_LEN
+        feats = []
+        for i in range(0, len(texts), batch_size):
+            tok = self.tokenizer(texts[i:i + batch_size], max_length=max_length)
+            with torch.no_grad():
+                feat = self.model.get_text_features(
+                    input_ids=tok["input_ids"].to(self.device), walk_type=walk_type
+                )
+            feats.append(feat)
+        return torch.cat(feats, dim=0)
 
+    def image_dense_features(self, paths, batch_size=4):
+        """返回 (dense, valid)：dense (B,max_patches,H)，valid (B,max_patches) bool。
 
-def load_fgclip(root, device):
-    """线程安全单例加载。"""
-    with _load_lock:
-        if _cache["model"] is None:
-            _cache["model"] = FGChip(root, device)
-        return _cache["model"]
-
-
-# 兼容旧 _load_fgclip 返回结构（fg 需支持如下键/字段）
-def _load_fgclip(root, device):
-    return load_fgclip(root, device)
-
-
-if __name__ == "__main__":
-    import sys
-
-    root = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parent.parent / "models/fgclip2-base-patch16")
-    fg = load_fgclip(root, "cpu")
-    print("FG-CLIP2 loaded:", fg.model.config.model_type)
-    d = Path("/root/autodl-tmp/data/SA1B_5_threshold/sa_1000")
-    paths = [str(d / f"sa_1000_r0c0.png"), str(d / f"sa_1000_r1c1.png"),
-             str(d / f"sa_1000_r0c1.png"), str(d / f"sa_1000_r1c0.png")]
-    img = fg.encode_image_paths(paths)
-    print("image feat", img.shape)
-    txt = fg.encode_texts([
-        "A wooden table with small figures.",
-        "A dark shadowed corner with a chair.",
-        "Textured pattern on the wall.",
-        "Bright object near the window.",
-        "A golden teapot sits on a wooden table beside the figures.",  # 负例
-    ])
-    sim = img @ txt.T
-    print("sim (rows=images, cols=texts):\n", sim.numpy().round(3))
+        用于子句级 grounding：文本向量与每个 patch 向量算余弦取 max。
+        """
+        dense_list, valid_list = [], []
+        for i in range(0, len(paths), batch_size):
+            ims = [Image.open(p).convert("RGB") for p in paths[i:i + batch_size]]
+            pv, mask, shapes = preprocess_images(ims)
+            pv = pv.to(self.device); mask = mask.to(self.device); shapes = shapes.to(self.device)
+            with torch.no_grad():
+                dense = self.model.get_image_dense_feature(
+                    pixel_values=pv, pixel_attention_mask=mask, spatial_shapes=shapes
+                )
+            dense_list.append(dense)
+            valid_list.append(mask.bool())
+        return torch.cat(dense_list, dim=0), torch.cat(valid_list, dim=0)

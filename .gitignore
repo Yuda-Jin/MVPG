@@ -15,7 +15,6 @@ base_datasets/
 base_models/
 output/
 llava/
-!configs/llava/
 llava_setup/LLaVA/
 !eval_llava_rlhf_coco/llava/
 
@@ -31,3 +30,21 @@ data/sa1b_boxes/
 data/bbox_images/
 models/
 third_party/
+
+# Local environments, test/tool caches and generated adapter artifacts
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.env
+.env.*
+!.env.example
+adapter_model.bin
+adapter_model.safetensors
+*.tmp
+
+# Incomplete downloads and local plotting caches are never source artifacts.
+*.partial
+.matplotlib/
