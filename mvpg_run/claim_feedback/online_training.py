@@ -517,10 +517,15 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         raise ValueError("checkpoint_every_attempts must be a positive integer or None")
     optimizer_settings = _optimizer_settings(optimizer_name, lr, optimizer_betas, optimizer_eps, weight_decay)
     cfc = os.environ.get("MVPG_CFC") == "1"
-    if cfc:
+    project_only = os.environ.get("MVPG_PROJECT_ONLY") == "1"
+    if cfc and project_only:
+        raise ValueError("Choose only one correction mode")
+    correction_mode = "project_only" if project_only else "cfc" if cfc else "modulated"
+    if cfc or project_only:
         if not per_sample_routed or nll_protected_retention or optimizer_name != "adamw" or alpha != 1 or beta != 1:
             raise ValueError("CFC requires per-sample AdamW and independent pure KL with unit coefficients")
-        optimizer_settings["update_policy"] = "cfc_aggregate_or_reference_kl_v1"
+        optimizer_settings["update_policy"] = ("project_only_or_reference_kl_v1"
+            if project_only else "cfc_aggregate_or_reference_kl_v1")
     elif per_sample_routed:
         optimizer_settings["update_policy"] = ("per_sample_correction_or_nll_protected_kl_v1"
             if nll_protected_retention else "per_sample_correction_or_reference_kl_v1")
@@ -537,7 +542,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
         raise ValueError("Online input must contain images/prompts, not frozen responses or feedback")
     root = Path(output_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    settings = dict(mode="cfc" if cfc else "modulated", lr=lr, alpha=alpha, beta=beta,
+    settings = dict(mode=correction_mode, lr=lr, alpha=alpha, beta=beta,
         max_update_norm=max_update_norm, seed=seed, image_root=str(Path(image_root).resolve()),
         max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p,
         allow_whole_claim_negative=True, skip_no_negative=True,
@@ -870,7 +875,7 @@ def train_online(backend, records, feedback_fn, output_dir, *, max_updates=5000,
             return proposal
         options = {"optimizer": optimizer} if optimizer is not None else {}
         row.update(response_step(backend.model, pos, neg,
-            mode="cfc" if cfc and branch == "correction" else "modulated",
+            mode=correction_mode if branch == "correction" else "modulated",
             lr=lr, alpha=alpha, beta=beta, max_update_norm=cap, **options))
         if positive_objective == "reference_kl":
             row["positive_reference_kl"] = row["positive_loss"]

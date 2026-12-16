@@ -464,6 +464,16 @@ def response_direction(model_or_parameters, positive_loss, negative_loss, *,
             coefficient = cross / positive_norm_sq
             d_correct = [a - coefficient * b for a, b in zip(d_neg, d_pos)]
             stats["projection_applied"] = True
+            if mode == "project_only":
+                # Repair outward roundoff only. Keep both strict sign checks.
+                residual = _dot(g_pos, d_correct)
+                eps = max(torch.finfo(v.dtype).eps for v in d_correct)
+                scale = math.sqrt(positive_norm_sq) * stats["negative_gradient_norm"]
+                stats["projection_residual"] = residual
+                if 0 < residual <= 8 * eps * scale:
+                    inward = (residual + 2 * eps * scale) / positive_norm_sq
+                    d_correct = [v + inward * p for v, p in zip(d_correct, d_pos)]
+                    stats["projection_roundoff_repaired"] = True
         stats["post_direction_cosine"] = _cosine(d_correct, d_pos)
 
     beta_used = stats["beta_used"] if use_positive else 0.0
