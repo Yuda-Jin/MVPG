@@ -23,7 +23,7 @@ from typing import Any
 import torch
 
 
-MODES = ("modulated", "fixed", "positive", "negative", "project_only")
+MODES = ("modulated", "fixed", "positive", "negative", "project_only", "cfc")
 
 
 def _number(name: str, value: Any, *, minimum: float = 0.0,
@@ -270,7 +270,20 @@ def _adamw_candidate(params, optimizer, direction, g_pos, g_neg, stats, *, lr,
             # fallback, preserving the adaptive proposal's magnitude budget.
             if not candidate_norm:
                 return None
-            candidate = [d * (candidate_norm / direction_norm) for d in direction]
+            fallback, length = direction, direction_norm
+            if stats["mode"] == "cfc" and use_positive:
+                # AdamW consumed raw negative NLL ascent. Its fallback must
+                # independently satisfy the supported-span constraint.
+                cross = _dot(g_pos, direction)
+                if cross > 0:
+                    if gpos_sq <= protection_tolerance:
+                        return None
+                    coeff = (cross + margin_factor * epsilon * gpos_norm * length) / gpos_sq
+                    fallback = [d - coeff*g for d, g in zip(direction, g_pos)]
+                    length = _norm(fallback)
+                    if not length or _dot(g_neg, fallback) <= correction_tolerance:
+                        return None
+            candidate = [d * (candidate_norm / length) for d in fallback]
             stats["optimizer_correction_fallback"] = True
         return candidate
 
@@ -435,6 +448,13 @@ def response_direction(model_or_parameters, positive_loss, negative_loss, *,
     cross = _dot(d_neg, d_pos)
     stats["conflict"] = branch == "both" and cross < 0.0
     d_correct = d_neg
+    if mode == "cfc":
+        if not use_negative or not stats["negative_gradient_norm"]:
+            return skip("no_corrective_direction")
+        stats.update(beta_used=0.0, direction_norm=stats["negative_gradient_norm"],
+                     protection_active=use_positive, correction_dot=_dot(g_neg, g_neg),
+                     positive_dot=-cross if use_positive else None)
+        return _ResponseDirection(params, g_neg, g_pos if use_positive else None, g_neg, stats)
     if protected_mode and branch == "both":
         positive_norm_sq = _dot(d_pos, d_pos)
         stats["protection_active"] = positive_norm_sq > protection_tolerance
@@ -527,7 +547,9 @@ def response_step(model_or_parameters, positive_loss, negative_loss, *,
         return stats
     params, g_pos, g_neg = proposal.parameters, proposal.positive_gradient, proposal.negative_gradient
     use_positive, use_negative = g_pos is not None, g_neg is not None
-    protected_mode = mode in ("modulated", "project_only")
+    protected_mode = mode in ("modulated", "project_only", "cfc")
+    if mode == "cfc" and optimizer is None:
+        raise ValueError("CFC needs an AdamW proposal")
 
     def skip(reason):
         stats["reason"] = reason
