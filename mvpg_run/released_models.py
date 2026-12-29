@@ -80,6 +80,9 @@ def requires_non_lora(spec):
                 or repo.startswith("psp-dada/llava-v1.5-"))
 
 
+EFUF_FILENAMES = {"projector.bin", "llava-efuf-7b.pth"}
+
+
 def validate_spec(spec):
     if not isinstance(spec, Mapping) or not isinstance(spec.get("id"), str) or not spec["id"]:
         raise ValueError("Model spec needs a stable id")
@@ -92,8 +95,15 @@ def validate_spec(spec):
         if name in options and type(options[name]) is not bool:
             raise ValueError(f"{name} must be a boolean")
     if spec.get("release") is not None:
-        if spec["release"].get("format") not in {"lora", "full"}:
-            raise ValueError("Release format must be lora or full")
+        release = spec["release"]
+        if not isinstance(release, Mapping) or release.get("format") not in {"lora", "full", "projector"}:
+            raise ValueError("Release format must be lora, full or projector")
+        if release["format"] == "projector":
+            if spec["backend"] != "llava15" or spec["id"] != "efuf":
+                raise ValueError("Projector releases are supported only for LLaVA EFUF")
+            paths = [item.get("path") for item in release.get("files", [])]
+            if len(paths) != 1 or paths[0] not in EFUF_FILENAMES:
+                raise ValueError("EFUF requires one audited projector weight file")
         if requires_non_lora(spec):
             declared = {r.get("path") for r in spec["release"].get("files", [])}
             if "non_lora_trainables.bin" not in declared:
@@ -274,7 +284,35 @@ def load_audited_llava_adapter(model, root, manifest, *, language_only, require_
     return model, audit
 
 
-def consume_legacy_rotary_buffers(state, expected, rotary_buffers):
+def apply_efuf_projector(model, root, manifest):
+    """EFUF publishes four projector tensors and 32 redundant RoPE buffers."""
+    import torch
+    filename, = manifest["files"]
+    state = load_tensor_file(contained_file(root, filename))
+    expected = model.state_dict()
+    keys = {k for k in expected if k.startswith("model.mm_projector.")}
+    buffers = {f"model.layers.{i}.self_attn.rotary_emb.inv_freq" for i in range(32)}
+    if len(keys) != 4 or set(state) != keys | buffers:
+        raise ValueError("EFUF projector or rotary buffer coverage differs from the release")
+    for name in buffers:
+        value, generated = state[name], model.get_buffer(name).detach().cpu()
+        if (not isinstance(value, torch.Tensor) or value.shape != generated.shape
+                or not value.is_floating_point() or not torch.isfinite(value).all().item()
+                or not torch.allclose(value.float(), generated.float(), rtol=.01, atol=1e-7)):
+            raise ValueError(f"Invalid EFUF rotary buffer: {name}")
+    params = {k: state[k] for k in keys}
+    validate_tensor_state(params, expected, exact=False, label="EFUF")
+    before = {k: expected[k].clone() for k in keys}
+    result = model.load_state_dict(params, strict=False)
+    if result.unexpected_keys or keys.intersection(result.missing_keys):
+        raise ValueError("Model did not consume all EFUF projector tensors")
+    changes = {k: int((before[k] != expected[k]).sum()) for k in sorted(keys)}
+    if not any(changes.values()):
+        raise ValueError("EFUF did not change the base projector")
+    return changes
+
+
+def consume_legacy_rotary_buffers(state, expected, rotary_buffers, *, restore_halluvl=False):
     """Check old LLaVA-RLHF's persisted buffers against their regenerated values.
 
     Transformers 4.34.1 registers inv_freq as nonpersistent. The older SFT
@@ -292,11 +330,17 @@ def consume_legacy_rotary_buffers(state, expected, rotary_buffers):
         # model dtype. Compare exactly after rounding to the coarser dtype.
         dtype = max((value.dtype, generated.dtype), key=lambda d: torch.finfo(d).eps)
         if not torch.equal(value.to(dtype), generated.to(dtype)):
+            # Only the 7B HalluVL-DPO release serialized slightly different frequencies.
+            if (restore_halluvl and len(rotary_buffers) == 32 and value.shape == (64,)
+                    and torch.allclose(value.float(), generated.float(), rtol=.006, atol=0)):
+                rotary_buffers[name].copy_(value)
+                if torch.equal(rotary_buffers[name].cpu(), value.to(generated.dtype)):
+                    continue
             raise ValueError(f"Legacy rotary buffer differs from the model configuration: {name}")
     return consumed
 
 
-def apply_full_checkpoint(model, root, manifest, *, allow_legacy_rotary=False):
+def apply_full_checkpoint(model, root, manifest, *, allow_legacy_rotary=False, restore_halluvl=False):
     """Reload all tensors after CLIP exists, including published vision weights."""
     names = [name for name in manifest["files"]
              if name.endswith((".safetensors", ".bin"))
@@ -308,14 +352,17 @@ def apply_full_checkpoint(model, root, manifest, *, allow_legacy_rotary=False):
     legacy = set()
     rotary_buffers = ({name: value for name, value in model.named_buffers()
                        if re.fullmatch(r"model\.layers\.\d+\.self_attn\.rotary_emb\.inv_freq", name)}
-                      if allow_legacy_rotary else {})
+                      if allow_legacy_rotary or restore_halluvl else {})
+    if restore_halluvl and (len(rotary_buffers) != 32 or any(v.shape != (64,) for v in rotary_buffers.values())):
+        raise ValueError("HalluVL-DPO requires 32 LLaVA-7B rotary buffers")
     vision = 0
     for name in sorted(names):
         state = load_tensor_file(contained_file(root, name))
         if (seen | legacy).intersection(state):
             raise ValueError("Duplicated full-checkpoint tensors across shards")
         if rotary_buffers:
-            consumed = consume_legacy_rotary_buffers(state, expected, rotary_buffers)
+            consumed = consume_legacy_rotary_buffers(state, expected, rotary_buffers,
+                                                     restore_halluvl=restore_halluvl)
             legacy.update(consumed)
             if consumed:
                 state = {key: value for key, value in state.items() if key not in consumed}
@@ -333,9 +380,27 @@ def apply_full_checkpoint(model, root, manifest, *, allow_legacy_rotary=False):
         raise ValueError("Audited full release must include its vision tensors")
     audit = {"tensor_count": len(seen), "vision_tensor_count": vision,
              "reapplied_after_vision_initialization": True}
-    if allow_legacy_rotary:
+    if restore_halluvl:
+        if legacy != set(rotary_buffers):
+            raise ValueError("HalluVL-DPO full release has incomplete rotary buffers")
+        audit["restored_rotary_buffers"] = sorted(legacy)
+    elif allow_legacy_rotary:
         audit["validated_legacy_rotary_buffers"] = sorted(legacy)
     return audit
+
+
+def qwen_compat_config(root):
+    """Flatten only redundant full-attention text settings for FINER and HalluVL."""
+    from transformers import Qwen2_5_VLConfig
+    cfg = json.loads((root / "config.json").read_text(encoding="utf-8"))
+    text = cfg.pop("text_config", None)
+    if (not isinstance(text, dict) or cfg.get("use_sliding_window") is not False
+            or set(text.get("layer_types") or []) != {"full_attention"}):
+        raise ValueError("Expected redundant full-attention Qwen text_config")
+    for key, value in text.items():
+        if key not in {"layer_types", "model_type"} and value is not None and cfg.get(key) != value:
+            raise ValueError(f"Conflicting Qwen text_config setting: {key}")
+    return Qwen2_5_VLConfig.from_dict(cfg)
 
 
 @contextmanager
@@ -397,8 +462,11 @@ def load_released_model(spec, *, device="cuda"):
                 model, pre_adapter, audit["pre_adapter"], language_only=language_only_release(spec),
                 allow_empty_non_lora=allow_empty, merge=True)
         if release is not None:
-            if spec["release"]["format"] == "full":
-                audit["full_load"] = apply_full_checkpoint(model, release, release_audit)
+            if spec["release"]["format"] == "projector":
+                audit["efuf_changed_elements"] = apply_efuf_projector(model, release, release_audit)
+            elif spec["release"]["format"] == "full":
+                audit["full_load"] = apply_full_checkpoint(
+                    model, release, release_audit, restore_halluvl=spec["id"] == "hwllava")
             else:
                 model, adapter_audit = load_audited_llava_adapter(
                     model, release, release_audit, language_only=language_only_release(spec),
@@ -406,8 +474,7 @@ def load_released_model(spec, *, device="cuda"):
                     merge=options.get("merge_final", False))
                 audit.update(adapter_audit)
     else:
-        if release is not None and spec["release"]["format"] != "lora":
-            raise ValueError("Only base and audited SENTINEL LoRA are supported for Qwen2.5-VL")
+        full = release is not None and spec["release"]["format"] == "full"
         try:
             from transformers import Qwen2_5_VLForConditionalGeneration, AutoProcessor
         except ImportError as exc:
@@ -415,16 +482,31 @@ def load_released_model(spec, *, device="cuda"):
         attention = options.get("attn_implementation", "eager")
         if attention not in {"eager", "sdpa"}:
             raise ValueError("Unsupported Qwen attention implementation")
+        compat = {}
+        if full:
+            files = release_audit["files"]
+            if "config.json" not in files or not any(
+                    k.endswith((".bin", ".safetensors")) and not k.startswith(("adapter_", "non_lora"))
+                    for k in files):
+                raise ValueError("Qwen full release needs audited configuration and weights")
+            compat["output_loading_info"] = True
+            if spec["id"] in ("finer", "hwqwen"):
+                compat["config"] = qwen_compat_config(release)
         model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-            str(base), torch_dtype=dtype, device_map={"": device},
-            attn_implementation=attention, local_files_only=True)
+            str(release if full else base), torch_dtype=dtype, device_map={"": device},
+            attn_implementation=attention, local_files_only=True, **compat)
+        if full:
+            model, info = model
+            if any(info.values()):
+                raise ValueError(f"Qwen full checkpoint failed loading checks: {str(info)[:1500]}")
+            audit["loading_info"] = info
         processor_options = {key: options[key] for key in ("min_pixels", "max_pixels") if key in options}
         processor = AutoProcessor.from_pretrained(str(base), local_files_only=True, **processor_options)
         processor.tokenizer.padding_side = "left"
         tokenizer = processor.tokenizer
         audit["native_processor"] = processor_options
         audit["attn_implementation"] = attention
-        if release is not None:
+        if release is not None and not full:
             model, audit["adapter_load"] = attach_adapter(model, release)
     model.requires_grad_(False)
     model.eval()

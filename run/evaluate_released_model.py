@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+from mvpg_run.released_models import EFUF_FILENAMES, validate_spec
 from run import evaluate_retention as retention
 from run.evaluate_checkpoint import read, require, run_lock, sha, write
 from run.summarize_eval_results import parse_log, validate_artifact
@@ -67,7 +68,7 @@ def _relative_file(value):
 
 def _inference_file(path):
     name = path.name
-    return (name in _CONFIG_FILES or name.endswith(".safetensors") or
+    return (name in _CONFIG_FILES or name in EFUF_FILENAMES or name.endswith(".safetensors") or
             (name.endswith(".bin") and not any(word in name.lower() for word in
                 ("optimizer", "training_args", "scheduler", "rng_state"))))
 
@@ -87,7 +88,8 @@ def artifact_identity(artifact, name):
                    _inference_file(p))
     require(files, f"{name} has no inference files")
     digests = {p.relative_to(local).as_posix(): sha(p) for p in files}
-    require(any(p.endswith((".bin", ".safetensors")) for p in digests),
+    require(any(p.endswith((".bin", ".safetensors")) or
+                (artifact.get("format") == "projector" and p in EFUF_FILENAMES) for p in digests),
             f"{name} has no model parameters")
     declared = artifact.get("files")
     require(isinstance(declared, list) and declared, f"{name} needs an audited file manifest")
@@ -120,11 +122,9 @@ def model_identity(spec):
     require(spec.get("backend") in {"llava15", "qwen25vl"}, "Unsupported released-model backend")
     require(spec.get("dtype", "bfloat16") == "bfloat16", "Unified evaluation requires bfloat16")
     release = spec.get("release")
-    if release is not None:
-        require(isinstance(release, dict) and release.get("format") in {"lora", "full"},
-                "Released parameters must be lora or full")
     options = spec.get("load_options", {})
     require(isinstance(options, dict), "load_options must be an object")
+    validate_spec(spec)
     # These are the loader's public settings, never environment/API credentials.
     def public_options(value):
         if isinstance(value, dict):
